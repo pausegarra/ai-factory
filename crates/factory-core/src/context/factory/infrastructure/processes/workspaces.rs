@@ -7,6 +7,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+const MAX_ARCHIVE_FILENAME_BYTES: usize = 255;
+
 pub(crate) fn archive_artifact(
     memory: &Path,
     node: &str,
@@ -35,11 +37,15 @@ pub(crate) fn archive_artifact(
             "Artifact archive directory must not be a link"
         );
     }
-    let target = parent.join(format!(
-        "{}-{}",
-        uuid::Uuid::new_v4(),
-        name.to_string_lossy()
-    ));
+    let prefix = format!("{}-", uuid::Uuid::new_v4());
+    let name = name.to_string_lossy();
+    let available = MAX_ARCHIVE_FILENAME_BYTES - prefix.len();
+    // Keep the suffix, including the extension, when re-archiving a long name.
+    let mut start = name.len().saturating_sub(available);
+    while !name.is_char_boundary(start) {
+        start += 1;
+    }
+    let target = parent.join(format!("{prefix}{}", &name[start..]));
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

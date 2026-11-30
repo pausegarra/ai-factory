@@ -292,9 +292,52 @@ mod tests {
 }
 
 #[cfg(test)]
-mod hash_format_tests {
+mod archive_tests {
     use super::*;
     use sha2::{Digest, Sha256};
+
+    #[test]
+    fn long_artifact_names_can_be_archived_repeatedly() {
+        let temp = tempfile::tempdir().unwrap();
+        let workspace = temp.path().join("workspace");
+        let memory = temp.path().join("memory");
+        let legacy_archive = memory.join("artifacts/architect");
+        std::fs::create_dir(&workspace).unwrap();
+        std::fs::create_dir_all(&legacy_archive).unwrap();
+        let memory = memory.canonicalize().unwrap();
+        let originals = [
+            (
+                legacy_archive.join(format!(
+                    "{}issue-19-refactor-ui-spec-r2.md",
+                    "39b8e8de-74e6-40b6-970b-6891e84ee840-".repeat(6)
+                )),
+                "issue-19-refactor-ui-spec-r2.md",
+            ),
+            (workspace.join(format!("{}b.md", "界".repeat(83))), "界b.md"),
+        ];
+        let hash = format!("{:x}", Sha256::digest(b"spec"));
+        for (original, suffix) in originals {
+            std::fs::write(&original, b"spec").unwrap();
+            let original = original.canonicalize().unwrap();
+            let mut previous = original.clone();
+            let mut value = json!({"artifacts":[{"path":original,"sha256":hash,"kind":"spec"}]});
+            for node in ["architect", "builder", "architect"] {
+                archive(&mut value, &workspace, &memory, node).unwrap();
+                let artifact = &value["artifacts"][0];
+                let path = PathBuf::from(artifact["path"].as_str().unwrap());
+                let name = path.file_name().unwrap().to_str().unwrap();
+                assert_eq!(path.parent().unwrap(), memory.join("artifacts").join(node));
+                assert_ne!(path, previous);
+                assert!(name.len() <= 255);
+                assert!(name.ends_with(suffix));
+                assert_eq!(std::fs::read(&path).unwrap(), b"spec");
+                assert_eq!(artifact["sha256"], hash);
+                assert_eq!(artifact["kind"], "spec");
+                previous = path;
+            }
+            assert_eq!(std::fs::read(original).unwrap(), b"spec");
+        }
+    }
 
     #[test]
     fn malformed_late_hash_is_reported_before_any_archive_copy() {
