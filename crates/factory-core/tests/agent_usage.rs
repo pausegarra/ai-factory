@@ -267,3 +267,34 @@ done"#,
     }
     factory.remove_agent_account(id).await.unwrap();
 }
+
+#[tokio::test]
+async fn usage_antigravity_displays_remaining_group_quotas_and_real_reset_dates() {
+    let (_dir, factory) = fixture(
+        r#"
+[ "$*" = "usage --json" ] || exit 1
+cat <<'JSON'
+{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+{"name":"Gemini Models","buckets":[{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.4825,"reset_time":"2027-01-15T08:02:00Z"}]},
+{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}
+]}}}
+JSON
+"#,
+    );
+    let mut settings = factory.settings().unwrap();
+    settings.commands.antigravity = settings.commands.codex.clone();
+    factory.save_settings(settings).unwrap();
+    let result = factory.agent_usage("antigravity").await.unwrap();
+    let metrics = &result.entries[0].observation.metrics;
+    assert_eq!(metrics.len(), 2);
+    assert_eq!(metrics[0].label, "Gemini Models");
+    assert_eq!(metrics[0].value, 48.25);
+    assert_eq!(metrics[0].period.as_deref(), Some("300 minutes"));
+    assert_eq!(
+        metrics[0].resets_at.as_deref(),
+        Some("2027-01-15T08:02:00Z")
+    );
+    assert_eq!(metrics[1].period.as_deref(), Some("10080 minutes"));
+    assert_eq!(metrics[1].resets_at, None);
+    factory.shutdown().await;
+}

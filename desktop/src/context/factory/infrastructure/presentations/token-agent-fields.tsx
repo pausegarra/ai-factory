@@ -38,9 +38,10 @@ export function TokenAgentFields({ node, sources, commands, bindings = {}, onCha
                 <option value="">Use step defaults</option>
                 <option value="codex">Codex</option>
                 <option value="opencode">OpenCode</option>
+                <option value="antigravity">Antigravity</option>
               </select>
             </Field>
-            {config && <AgentModelFields node={config} command={commands[config.agent]} sourceConnectorId={source.id} boundAccountId={Object.hasOwn(bindings, source.id) ? bindings[source.id] : undefined} onChange={(patch) => update(source.id, { ...config, ...patch })} />}
+            {config && <AgentModelFields node={config} command={commands[config.agent] ?? "agy"} sourceConnectorId={source.id} boundAccountId={Object.hasOwn(bindings, source.id) ? bindings[source.id] : undefined} onChange={(patch) => update(source.id, { ...config, ...patch })} />}
           </fieldset>
         );
       })}

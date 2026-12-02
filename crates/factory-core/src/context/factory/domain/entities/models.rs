@@ -46,6 +46,8 @@ pub struct Project {
 pub struct Commands {
     pub codex: String,
     pub opencode: String,
+    #[serde(default = "antigravity_command")]
+    pub antigravity: String,
     pub git: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -108,6 +110,21 @@ fn default_parallel() -> usize {
 fn empty_schema() -> Value {
     json!({"type":"object"})
 }
+fn antigravity_command() -> String {
+    "agy".into()
+}
+
+impl Commands {
+    pub(crate) fn for_agent(&self, agent: &str) -> Result<&str> {
+        match agent {
+            "codex" => Ok(&self.codex),
+            "opencode" => Ok(&self.opencode),
+            "antigravity" => Ok(&self.antigravity),
+            _ => bail!("Unsupported agent"),
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         let mk = |id: &str,
@@ -151,6 +168,7 @@ impl Default for Settings {
             commands: Commands {
                 codex: "codex".into(),
                 opencode: "opencode".into(),
+                antigravity: antigravity_command(),
                 git: "git".into(),
             },
             issue_node_comments_enabled: true,
@@ -317,6 +335,7 @@ impl Settings {
         ensure!(
             !self.commands.codex.trim().is_empty()
                 && !self.commands.opencode.trim().is_empty()
+                && !self.commands.antigravity.trim().is_empty()
                 && !self.commands.git.trim().is_empty(),
             "CLI commands cannot be empty"
         );
@@ -478,7 +497,10 @@ impl Flow {
     }
 }
 fn validate_agent_config(agent: &str, model: &str, effort: &str) -> Result<()> {
-    ensure!(["codex", "opencode"].contains(&agent), "Unsupported agent");
+    ensure!(
+        ["codex", "opencode", "antigravity"].contains(&agent),
+        "Unsupported agent"
+    );
     ensure!(
         effort.is_empty() || !model.trim().is_empty(),
         "Effort requires model"

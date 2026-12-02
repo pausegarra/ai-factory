@@ -1,5 +1,8 @@
 export type Trigger = "new_issue" | "pr_approved" | "pr_review" | "release";
-export type Agent = "codex" | "opencode";
+export const USAGE_AGENTS = ["codex", "opencode", "antigravity"] as const;
+export type UsageAgent = (typeof USAGE_AGENTS)[number];
+export type Agent = UsageAgent;
+export const AGENT_NAMES: Record<Agent, string> = { codex: "Codex", opencode: "OpenCode", antigravity: "Antigravity" };
 export interface AgentAccount {
   id: string;
   agent: "codex";
@@ -69,7 +72,7 @@ export interface Settings {
   // Keys are SourceConnector IDs; removed sources remain inactive.
   codex_bindings?: Record<string, string>;
   projects: Project[];
-  commands: { codex: string; opencode: string; git: string };
+  commands: { codex: string; opencode: string; antigravity?: string; git: string };
   issue_node_comments_enabled?: boolean;
   codex_yolo?: boolean;
   poll_interval_seconds: number;
@@ -242,7 +245,7 @@ export interface UsageEntry {
   checked_at: string;
 }
 export interface AgentUsage {
-  agent: Agent;
+  agent: UsageAgent;
   status: UsageStatus;
   entries: UsageEntry[];
   checked_at: string;

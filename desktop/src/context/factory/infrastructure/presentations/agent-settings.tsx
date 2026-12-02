@@ -1,5 +1,5 @@
 import { sourceLabel } from "../../domain/source-connectors";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowSquareOut, ArrowsClockwise, Plus, Robot, Terminal, Trash } from "@phosphor-icons/react";
 import type { AgentAccount, SourceConnector } from "../../domain/types";
 import { factoryApi, native } from "../ipc/factory-api";
@@ -19,18 +19,34 @@ export function AgentsSettings(props: AgentsSettingsProps) {
   return (
     <div className="settings-stack">
       <CodexAccounts {...props} />
-      <section className="panel settings-section" aria-labelledby="opencode-settings-heading">
-        <div className="section-intro">
-          <div className="section-icon"><Terminal size={20} /></div>
-          <div>
-            <h2 id="opencode-settings-heading">OpenCode</h2>
-            <p>Uses the account and provider configured in your OpenCode CLI.</p>
-          </div>
-          <span className="agent-auth-mode">Default CLI</span>
-        </div>
-        <p className="section-note">Manage OpenCode authentication in your terminal.</p>
-      </section>
+      <CliAccount id="opencode" name="OpenCode" description="Uses the account and provider configured in your OpenCode CLI.">
+        Manage OpenCode authentication in your terminal.
+      </CliAccount>
+      <CliAccount id="antigravity" name="Antigravity" description="Uses the Google account signed in to your Antigravity CLI.">
+        Run <code>agy</code> in your terminal to sign in or switch accounts.
+      </CliAccount>
     </div>
+  );
+}
+
+function CliAccount({ id, name, description, children }: {
+  id: string;
+  name: string;
+  description: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="panel settings-section" aria-labelledby={`${id}-settings-heading`}>
+      <div className="section-intro">
+        <div className="section-icon"><Terminal size={20} /></div>
+        <div>
+          <h2 id={`${id}-settings-heading`}>{name}</h2>
+          <p>{description}</p>
+        </div>
+        <span className="agent-auth-mode">Default CLI</span>
+      </div>
+      <p className="section-note">{children}</p>
+    </section>
   );
 }
 
