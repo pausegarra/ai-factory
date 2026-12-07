@@ -255,11 +255,7 @@ impl Factory {
                 "Source connector unavailable"
             );
         }
-        let executable = match agent {
-            "codex" => &settings.commands.codex,
-            "opencode" => &settings.commands.opencode,
-            _ => anyhow::bail!("Unsupported agent"),
-        };
+        let executable = settings.commands.for_agent(agent)?;
         let lease = if agent == "codex" {
             let account = match token_profile_id {
                 Some(source) => {

@@ -11,6 +11,7 @@ pub(crate) struct UsageManager {
     source: Arc<dyn AgentUsageSource>,
     codex: Mutex<()>,
     opencode: Mutex<()>,
+    antigravity: Mutex<()>,
     codex_budget: Duration,
 }
 impl UsageManager {
@@ -19,11 +20,16 @@ impl UsageManager {
             source,
             codex: Mutex::new(()),
             opencode: Mutex::new(()),
+            antigravity: Mutex::new(()),
             codex_budget: Duration::from_secs(60),
         }
     }
     pub(crate) async fn shutdown(&self) {
-        let (_codex, _opencode) = tokio::join!(self.codex.lock(), self.opencode.lock());
+        let (_codex, _opencode, _antigravity) = tokio::join!(
+            self.codex.lock(),
+            self.opencode.lock(),
+            self.antigravity.lock()
+        );
     }
 }
 fn state(status: UsageStatus, code: UsageCode) -> UsageObservation {
@@ -31,7 +37,12 @@ fn state(status: UsageStatus, code: UsageCode) -> UsageObservation {
 }
 impl Factory {
     pub async fn agent_usage(&self, agent: &str) -> Result<AgentUsage> {
-        anyhow::ensure!(["codex", "opencode"].contains(&agent), "Unsupported agent");
+        let gate = match agent {
+            "codex" => &self.usage.codex,
+            "opencode" => &self.usage.opencode,
+            "antigravity" => &self.usage.antigravity,
+            _ => anyhow::bail!("Unsupported agent"),
+        };
         let mut result = AgentUsage {
             agent: agent.into(),
             status: UsageStatus::Available,
@@ -47,25 +58,25 @@ impl Factory {
         if self.stop.is_cancelled() {
             return Ok(stopping(result));
         }
-        let gate = if agent == "codex" {
-            &self.usage.codex
-        } else {
-            &self.usage.opencode
-        };
         let _gate = tokio::select! { biased; _=self.stop.cancelled()=>return Ok(stopping(result)), guard=gate.lock()=>guard };
         if self.stop.is_cancelled() {
             return Ok(stopping(result));
         }
         let deadline = tokio::time::Instant::now() + self.usage.codex_budget;
         let settings = self.settings()?;
-        if agent == "opencode" {
+        if agent != "codex" {
+            let (id, label) = if agent == "opencode" {
+                ("opencode:console", "OpenCode Console")
+            } else {
+                ("antigravity:cli", "CLI account")
+            };
             let observation = self
                 .usage
                 .source
                 .read(
                     UsageQuery {
                         agent,
-                        executable: &settings.commands.opencode,
+                        executable: settings.commands.for_agent(agent)?,
                         directory: &self.root,
                         codex_home: None,
                     },
@@ -73,8 +84,8 @@ impl Factory {
                 )
                 .await;
             result.entries.push(UsageEntry {
-                id: "opencode:console".into(),
-                label: "OpenCode Console".into(),
+                id: id.into(),
+                label: label.into(),
                 email: None,
                 account_status: None,
                 observation,

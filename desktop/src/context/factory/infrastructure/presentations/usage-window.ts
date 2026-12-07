@@ -6,7 +6,7 @@ export function usageWindowLabel(
   agent: Agent,
   metric: Pick<UsageMetric, "id" | "label" | "period">,
 ): UsageWindowLabel | null {
-  if (agent === "codex") {
+  if (agent === "codex" || agent === "antigravity") {
     if (metric.period === "300 minutes") return "5 hour window";
     if (metric.period === "10080 minutes") return "Weekly window";
   }

@@ -253,12 +253,12 @@ export function SettingsPage({
               <h2>Agents and tools</h2>
               <p>
                 Enter each installed CLI command or absolute path. Manage Codex
-                accounts in Agents; OpenCode uses its default CLI account.
+                accounts in Agents. OpenCode and Antigravity use their CLI accounts.
               </p>
             </div>
           </div>
           <div className="form-grid three-col">
-            {(["codex", "opencode", "git"] as const).map((agent) => (
+            {(["codex", "opencode", "antigravity", "git"] as const).map((agent) => (
               <Field
                 key={agent}
                 label={
@@ -266,13 +266,13 @@ export function SettingsPage({
                     ? "Codex CLI"
                     : agent === "opencode"
                       ? "OpenCode CLI"
-                      : "Git"
+                      : agent === "antigravity" ? "Antigravity CLI" : "Git"
                 }
               >
                 <input
                   className="code-input"
                   spellCheck={false}
-                  value={draft.commands[agent]}
+                  value={draft.commands[agent] ?? "agy"}
                   onChange={(e) =>
                     update({
                       commands: { ...draft.commands, [agent]: e.target.value },

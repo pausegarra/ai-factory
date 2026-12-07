@@ -220,3 +220,21 @@ async fn chunked_catalog_is_rejected_at_limit_without_waiting_for_eof() {
         .unwrap_err();
     assert!(error.to_string().contains("catalog too large"), "{error}");
 }
+
+#[tokio::test]
+async fn antigravity_catalog_uses_the_cli_slug_and_label() {
+    let (_dir, factory) = fixture(
+        r#"
+[ "$1" = models ] || exit 1
+echo 'Fetching available models...'
+printf 'gemini-example-high\tExample model (High)\n'
+"#,
+    );
+    let mut settings = factory.settings().unwrap();
+    settings.commands.antigravity = settings.commands.codex.clone();
+    factory.save_settings(settings).unwrap();
+    let models = factory.agent_models("antigravity").await.unwrap();
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].id, "gemini-example-high");
+    assert_eq!(models[0].name, "Example model (High)");
+}

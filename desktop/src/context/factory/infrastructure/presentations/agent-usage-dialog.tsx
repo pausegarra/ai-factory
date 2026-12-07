@@ -1,10 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { Agent, UsageCode, UsageMetric } from "../../domain/types";
+import { AGENT_NAMES, USAGE_AGENTS, type UsageAgent, type UsageCode, type UsageMetric } from "../../domain/types";
 import { AgentUsageSession, emptyUsageView, type UsageSection } from "../../application/agent-usage";
 import { factoryApi } from "../ipc/factory-api";
 import { usageResetText, usageWindowLabel } from "./usage-window";
 
-function message(code: UsageCode | null, agent: Agent): string {
+function message(code: UsageCode | null, agent: UsageAgent): string {
   switch (code) {
     case "desktop_required": return "Open AI Factory desktop to view agent usage.";
     case "sign_in_pending": return "Sign-in pending. Usage cannot be queried yet.";
@@ -31,20 +31,22 @@ function isRemainingPercent(metric: UsageMetric): boolean {
 }
 function Metric({ metric, agent, accountLabel, nowMs }: {
   metric: UsageMetric;
-  agent: Agent;
+  agent: UsageAgent;
   accountLabel: string;
   nowMs: number;
 }) {
   const resetId = useId();
   const resetText = usageResetText(metric.resets_at, nowMs);
   const windowLabel = usageWindowLabel(agent, metric);
-  const agentLabel = agent === "codex" ? "Codex" : "OpenCode";
+  const agentLabel = AGENT_NAMES[agent];
+  const quotaLabel = agent === "antigravity" && windowLabel ? `${metric.label} ${windowLabel}` : metric.label;
+  const remaining = agent === "antigravity" ? Number(metric.value.toFixed(2)) : metric.value;
   return <div className="usage-metric">
     <strong>{metric.label}</strong>
     {windowLabel !== null && <small>{windowLabel}</small>}
-    <span>Remaining: {metric.value}%</span>
+    <span>Remaining: {remaining}%</span>
     <div className="usage-progress" role="progressbar"
-      aria-label={agentLabel + " " + accountLabel + " " + metric.label + " remaining"}
+      aria-label={agentLabel + " " + accountLabel + " " + quotaLabel + " remaining"}
       aria-describedby={resetText !== null ? resetId : undefined}
       aria-valuemin={0} aria-valuemax={100} aria-valuenow={metric.value}>
       <span className="usage-progress-fill" aria-hidden="true"
@@ -57,10 +59,10 @@ function Metric({ metric, agent, accountLabel, nowMs }: {
       </time>}
   </div>;
 }
-function Section({ agent, section, nowMs }: { agent: Agent; section: UsageSection; nowMs: number }) {
+function Section({ agent, section, nowMs }: { agent: UsageAgent; section: UsageSection; nowMs: number }) {
   const code = section.error ?? section.result?.code ?? null;
-  return <section className="usage-section" aria-labelledby={`usage-${agent}`} aria-busy={section.loading}>
-    <h3 id={`usage-${agent}`}>{agent === "codex" ? "Codex" : "OpenCode"}</h3>
+  return <section className={`usage-section usage-section-${agent}`} aria-labelledby={`usage-${agent}`} aria-busy={section.loading}>
+    <h3 id={`usage-${agent}`}>{AGENT_NAMES[agent]}</h3>
     {section.loading && <div role="status"><span className="skeleton usage-skeleton" aria-hidden="true" />Checking usage…</div>}
     {section.error && <p role="alert">{message(section.error, agent)}</p>}
     {!section.loading && !section.error && section.result?.status === "no_accounts" && <p>No Codex accounts configured.</p>}
@@ -79,8 +81,10 @@ function Section({ agent, section, nowMs }: { agent: Agent; section: UsageSectio
             role={entry.observation.status === "error" || entry.observation.status === "failed" ? "alert" : "status"}>
             {message(entry.observation.code, agent)}
           </p>}
-          {metrics.map(metric => <Metric key={metric.id} metric={metric}
-            agent={agent} accountLabel={entry.label} nowMs={nowMs} />)}
+          <div className="usage-metrics">
+            {metrics.map(metric => <Metric key={metric.id} metric={metric}
+              agent={agent} accountLabel={entry.label} nowMs={nowMs} />)}
+          </div>
           {metrics.length === 0 && !entry.observation.code && <p role="status">
             {agent === "opencode"
               ? "Remaining percentage is not available from this OpenCode response."
@@ -125,7 +129,7 @@ export function AgentUsageDialog({ onClose }: { onClose: () => void }) {
       });
     };
   }, []);
-  const busy = view.codex.loading || view.opencode.loading;
+  const busy = USAGE_AGENTS.some(agent => view[agent].loading);
   return <div className="dialog-backdrop" onKeyDown={event => {
     if (event.key === "Escape") { event.preventDefault(); onClose(); }
     if (event.key === "Tab") {
@@ -140,8 +144,7 @@ export function AgentUsageDialog({ onClose }: { onClose: () => void }) {
       <div className="usage-heading"><h2 id="usage-heading">Agent usage</h2>
         <button ref={close} type="button" className="button button-secondary" aria-label="Close usage" onClick={onClose}>Close</button>
       </div>
-      <Section agent="codex" section={view.codex} nowMs={nowMs} />
-      <Section agent="opencode" section={view.opencode} nowMs={nowMs} />
+      {USAGE_AGENTS.map(agent => <Section key={agent} agent={agent} section={view[agent]} nowMs={nowMs} />)}
       <div className="dialog-actions">
         <button type="button" className="button button-secondary" disabled={busy} onClick={() => void session.current?.refresh()}>Refresh</button>
       </div>

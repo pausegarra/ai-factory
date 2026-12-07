@@ -12,6 +12,7 @@ import type {
   AgentModel,
   AgentAccount,
   AgentUsage,
+  UsageAgent,
   CodexLogin,
 } from "../../domain/types";
 export const native = isTauri();
@@ -70,7 +71,7 @@ function command<T>(name: string, args?: Record<string, unknown>): Promise<T> {
   return invoke<T>(name, args);
 }
 export const factoryApi = {
-  agentUsage: (agent: Agent): Promise<AgentUsage> => native
+  agentUsage: (agent: UsageAgent): Promise<AgentUsage> => native
     ? command<AgentUsage>("get_agent_usage", { agent })
     : Promise.resolve({ agent, status: "preview", entries: [], checked_at: new Date().toISOString(), code: "desktop_required" }),
   agentAccounts: () => native ? command<AgentAccount[]>("get_agent_accounts") : Promise.resolve([]),

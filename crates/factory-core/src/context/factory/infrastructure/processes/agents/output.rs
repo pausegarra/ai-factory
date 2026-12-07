@@ -119,11 +119,17 @@ pub(super) fn spawn_output<R: AsyncRead + Unpin + Send + 'static>(
             log.lock().unwrap().write_all(text.as_bytes())?;
             if capture {
                 if let Ok(v) = serde_json::from_str::<Value>(&text) {
-                    if result_text(&v, &text).is_some() {
+                    if result_text(&v, &text).is_some() || super::antigravity::is_terminal_event(&v)
+                    {
                         last_candidate = Some(text.clone());
                     }
                     if let Some(session) = track_session
-                        .then(|| v["thread_id"].as_str().or_else(|| v["sessionID"].as_str()))
+                        .then(|| {
+                            v["thread_id"]
+                                .as_str()
+                                .or_else(|| v["sessionID"].as_str())
+                                .or_else(|| super::antigravity::conversation_id(&v))
+                        })
                         .flatten()
                     {
                         if let Ok(d) = f.store.detail(&run) {

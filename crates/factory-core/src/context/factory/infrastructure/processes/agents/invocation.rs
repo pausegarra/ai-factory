@@ -44,7 +44,7 @@ pub(super) async fn run(invocation: Invocation<'_>) -> Result<Option<String>> {
     })?;
     let mut process_tree = ProcessTree::attach(&mut child)?;
     let mut stdin = child.stdin.take().unwrap();
-    let input_prompt = prompt.to_owned();
+    let input_prompt = super::antigravity::encode_prompt(agent, prompt);
     let input = tokio::spawn(async move {
         stdin.write_all(input_prompt.as_bytes()).await?;
         stdin.shutdown().await
@@ -92,7 +92,9 @@ pub(super) async fn run(invocation: Invocation<'_>) -> Result<Option<String>> {
     if !status.success() {
         bail!("Agent exited with {status}");
     }
-    let raw = if result_path.exists() {
+    let raw = if agent == "antigravity" {
+        super::antigravity::extract_result(&output)?
+    } else if result_path.exists() {
         let raw = std::fs::read_to_string(result_path)?;
         std::fs::write(result_path, factory.redact(&raw))?;
         Some(raw)

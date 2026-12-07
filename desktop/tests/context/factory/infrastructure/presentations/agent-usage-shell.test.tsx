@@ -30,9 +30,10 @@ it("loads only on opening, keeps navigation order, places usage between engine a
     name: "Codex Fixture Codex Primary window remaining",
   });
   expect(bar.getAttribute("aria-valuenow")).toBe("73");
-  expect(factoryApi.agentUsage).toHaveBeenCalledTimes(2);
+  expect(factoryApi.agentUsage).toHaveBeenCalledTimes(3);
   expect(factoryApi.agentUsage).toHaveBeenCalledWith("codex");
   expect(factoryApi.agentUsage).toHaveBeenCalledWith("opencode");
+  expect(factoryApi.agentUsage).toHaveBeenCalledWith("antigravity");
   expect(container.querySelector("aside")?.hasAttribute("inert")).toBe(true);
   expect(container.querySelector(".workspace")?.hasAttribute("inert")).toBe(true);
   await user.keyboard("{Escape}");

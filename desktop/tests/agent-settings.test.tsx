@@ -62,6 +62,9 @@ it("offers accessible Settings tabs and keeps agent auth outside GitHub profiles
   expect(screen.getByRole("tabpanel", { name: "Agents" })).toBeTruthy();
   expect(within(screen.getByRole("region", { name: "OpenCode" })).getByText("Default CLI")).toBeTruthy();
   expect(within(screen.getByRole("region", { name: "OpenCode" })).queryByRole("button")).toBeNull();
+  const antigravity = within(screen.getByRole("region", { name: "Antigravity" }));
+  expect(antigravity.getByText("Default CLI")).toBeTruthy();
+  expect(antigravity.getByText("agy")).toBeTruthy();
   await screen.findByText("No Codex accounts yet");
   expect(screen.getByText(/Unassigned source connectors block Codex steps/)).toBeTruthy();
   fireEvent.keyDown(screen.getByRole("tab", { name: "Agents" }), { key: "ArrowRight" });
