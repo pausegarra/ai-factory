@@ -29,6 +29,14 @@ const flow = (): Flow => ({
   nodes: [node("plan"), node("build", ["plan"])],
 });
 describe("workflow editing", () => {
+  it("accepts Antigravity for both a step and a GitHub profile override", () => {
+    const value = flow();
+    value.nodes[0].agent = "antigravity";
+    value.nodes[1].token_overrides = {
+      work: { agent: value.nodes[0].agent, model: "", effort: "" },
+    };
+    expect(validateFlow(value)).toEqual([]);
+  });
   it.each([true, false])("gives global activation %s precedence over account preferences", (enabled) => {
     for (const preference of [true, false]) {
       const value = { ...flow(), enabled, profile_activation: { work: preference } };

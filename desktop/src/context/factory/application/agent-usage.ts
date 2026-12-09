@@ -1,4 +1,4 @@
-import type { Agent, AgentUsage, UsageEntry, UsageCode } from "../domain/types";
+import { USAGE_AGENTS, type UsageAgent, type AgentUsage, type UsageEntry, type UsageCode } from "../domain/types";
 export type UsageViewEntry = { entry: UsageEntry; stale: boolean; error: UsageCode | null };
 export type UsageSection = {
   loading: boolean;
@@ -6,10 +6,10 @@ export type UsageSection = {
   entries: UsageViewEntry[];
   error: UsageCode | null;
 };
-export type UsageView = Record<Agent, UsageSection>;
+export type UsageView = Record<UsageAgent, UsageSection>;
 export function emptyUsageView(): UsageView {
   const section = (): UsageSection => ({ loading: true, result: null, entries: [], error: null });
-  return { codex: section(), opencode: section() };
+  return { codex: section(), opencode: section(), antigravity: section() };
 }
 const valid = (row: UsageViewEntry) => row.entry.observation.status === "available" && row.entry.observation.metrics.length > 0;
 
@@ -19,8 +19,8 @@ export class AgentUsageSession {
   private inFlight = false;
   private generation = 0;
   private view = emptyUsageView();
-  constructor(private load: (agent: Agent) => Promise<AgentUsage>, private changed: (view: UsageView) => void) {}
-  private publish(agent: Agent, section: UsageSection) {
+  constructor(private load: (agent: UsageAgent) => Promise<AgentUsage>, private changed: (view: UsageView) => void) {}
+  private publish(agent: UsageAgent, section: UsageSection) {
     this.view = { ...this.view, [agent]: section };
     this.changed(this.view);
   }
@@ -31,9 +31,10 @@ export class AgentUsageSession {
     this.view = {
       codex: { ...this.view.codex, loading: true },
       opencode: { ...this.view.opencode, loading: true },
+      antigravity: { ...this.view.antigravity, loading: true },
     };
     this.changed(this.view);
-    await Promise.allSettled((["codex", "opencode"] as const).map(async agent => {
+    await Promise.allSettled(USAGE_AGENTS.map(async agent => {
       try {
         const result = await this.load(agent);
         if (!this.active || ticket !== this.generation) return;
@@ -44,7 +45,7 @@ export class AgentUsageSession {
         }
         const entries = result.entries.map(entry => {
           const old = previous.entries.find(row => row.entry.id === entry.id);
-          return entry.observation.status === "error" && old && valid(old)
+          return agent !== "antigravity" && entry.observation.status === "error" && old && valid(old)
             ? { ...old, stale: true, error: entry.observation.code ?? "query_failed" }
             : { entry, stale: false, error: null };
         });
@@ -55,11 +56,11 @@ export class AgentUsageSession {
     }));
     if (this.active && ticket === this.generation) this.inFlight = false;
   }
-  private failed(agent: Agent, code: UsageCode, result: AgentUsage | null) {
+  private failed(agent: UsageAgent, code: UsageCode, result: AgentUsage | null) {
     const previous = this.view[agent];
     this.publish(agent, {
       loading: false, result: result ?? previous.result, error: code,
-      entries: previous.entries.map(row => valid(row) ? { ...row, stale: true, error: code } : row),
+      entries: agent === "antigravity" ? [] : previous.entries.map(row => valid(row) ? { ...row, stale: true, error: code } : row),
     });
   }
   close(): void { this.active = false; ++this.generation; }

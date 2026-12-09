@@ -1,5 +1,5 @@
 import { validateSourceConnectors } from "./source-connectors";
-import { TRIGGERS, type Flow, type Settings } from "./types";
+import { AGENT_NAMES, TRIGGERS, type Flow, type Settings } from "./types";
 export type ActivationStatus = "Enabled" | "Disabled globally" | "Disabled for this account";
 export function profilePreference(flow: Flow, profileId: string): boolean {
   const map = flow.profile_activation;
@@ -43,13 +43,14 @@ export function validateFlow(flow: Flow): string[] {
   for (const n of flow.nodes) {
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(n.id))
       errors.push("Invalid node identifier.");
+    if (!Object.hasOwn(AGENT_NAMES, n.agent)) errors.push(`${n.name}: unsupported agent.`);
     if (!n.prompt.trim()) errors.push(`${n.name}: write a prompt.`);
     if (n.effort && !n.model.trim())
       errors.push(`${n.name}: choose a model to set effort.`);
     for (const [profile, config] of Object.entries(n.token_overrides ?? {})) {
       if (!/^[a-zA-Z0-9_.-]{1,128}$/.test(profile) || profile === "." || profile === "..")
         errors.push(`${n.name}: invalid token override profile identifier.`);
-      if (!["codex", "opencode"].includes(config.agent))
+      if (!Object.hasOwn(AGENT_NAMES, config.agent))
         errors.push(`${n.name}: unsupported agent for token ${profile}.`);
       if (config.effort && !config.model.trim())
         errors.push(`${n.name}: choose a model to set effort for token ${profile}.`);

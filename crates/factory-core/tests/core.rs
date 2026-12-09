@@ -1521,3 +1521,45 @@ mod artifact_hash_repair;
 #[cfg(unix)]
 #[path = "core/packaging_policy.rs"]
 mod packaging_policy;
+
+#[tokio::test]
+#[cfg(unix)]
+async fn antigravity_step_reads_the_headless_result_and_keeps_read_only_permissions() {
+    let (_dir, factory) = fixture(
+        r#"
+[ "$1 $2 $3 $4" = "--input-format stream-json --output-format stream-json" ] || exit 1
+case "$*" in *--sandbox*--settings*'write_file(*)'*'command(*)'*--mode\ plan*) ;; *) exit 2 ;; esac
+[ -z "$GH_TOKEN" ] || exit 3
+IFS= read -r prompt || exit 4
+case "$prompt" in *'"event":"user"'*'"content":'*) ;; *) exit 5 ;; esac
+echo '{"event":"init","conversation_id":"agy-session"}'
+echo '{"event":"step_update","step_update":{"text_delta":"Working..."}}'
+echo '{"event":"result","result":{"status":"SUCCESS","structured_output":{"status":"succeeded","summary":"Antigravity result","artifacts":[],"data":{}}}}'
+echo 'Trailing diagnostic'
+"#,
+        4,
+    );
+    let mut settings = factory.settings().unwrap();
+    settings.commands.antigravity = settings.commands.codex.clone();
+    settings.codex_bindings.clear();
+    settings.flows[0].nodes[0].agent = "antigravity".into();
+    settings.flows[0].nodes[0].access = "read".into();
+    factory.save_settings(settings).unwrap();
+    let id = factory
+        .enqueue(common::from_source(
+            TriggerEvent::issue("acme/repo", 191, "[AI] agy integration", "alice", ""),
+            "alice",
+        ))
+        .unwrap()
+        .unwrap();
+    factory.start();
+    let detail = terminal(&factory, &id).await;
+    factory.shutdown().await;
+    assert_eq!(detail.run.status, "succeeded", "{:?}", detail.run.error);
+    assert_eq!(detail.nodes[0].session_id.as_deref(), Some("agy-session"));
+    assert!(factory
+        .logs(&id, "spec", 0)
+        .unwrap()
+        .text
+        .contains("Working..."));
+}

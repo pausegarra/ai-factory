@@ -61,7 +61,7 @@ it("contains keyboard focus, excludes disabled Refresh and closes with Escape wh
   const pending = deferred<AgentUsage>(); vi.mocked(factoryApi.agentUsage).mockReturnValue(pending.promise);
   const close = vi.fn(); const user = userEvent.setup();
   render(<><button>Outside</button><AgentUsageDialog onClose={close} /></>);
-  expect(screen.getAllByText("Checking usage…")).toHaveLength(2);
+  expect(screen.getAllByText("Checking usage…")).toHaveLength(3);
   expectNoAnnotations(screen.getByRole("dialog"));
   expect(screen.queryByRole("progressbar")).toBeNull();
   const button = screen.getByRole("button", { name: "Close usage" });
@@ -92,9 +92,9 @@ it.each([
   ["cli_missing", "The agent CLI could not be found. Check its path in Settings."],
   ["no_quota_data", "No compatible quota data was reported."],
 ] as const)("explains OpenCode %s without hiding valid Codex", async (code, message) => {
-  vi.mocked(factoryApi.agentUsage).mockImplementation(async agent => agent === "codex" ? usage() : {
+  vi.mocked(factoryApi.agentUsage).mockImplementation(async agent => agent === "opencode" ? {
     ...usageError(agent, code), status: code === "not_connected" ? "unauthenticated" : "unavailable",
-  });
+  } : usage(agent));
   render(<AgentUsageDialog onClose={vi.fn()} />);
   expect(await screen.findByText(message)).toBeTruthy(); expect(screen.getByText("Remaining: 73%")).toBeTruthy();
   expectNoAnnotations(screen.getByRole("region", { name: "OpenCode" }));
@@ -142,7 +142,7 @@ it("retains the remaining bar and reset after refresh failure without exposing r
 });
 it("does not let StrictMode cleanup publish the first session into the active dialog", async () => {
   const old = deferred<AgentUsage>(); let calls = 0;
-  vi.mocked(factoryApi.agentUsage).mockImplementation(async agent => ++calls <= 2 ? old.promise : usage(agent));
+  vi.mocked(factoryApi.agentUsage).mockImplementation(async agent => ++calls <= 3 ? old.promise : usage(agent));
   render(<StrictMode><AgentUsageDialog onClose={vi.fn()} /></StrictMode>);
   await screen.findByText("Remaining: 73%");
   await act(async () => old.reject(new Error("fixture-secret")));
@@ -155,7 +155,7 @@ it("keeps valid rows on a partial failure, updates siblings and does not reinter
   response.entries.push({ ...structuredClone(response.entries[0]), id: "unbound", label: "Unbound Codex" });
   response.entries[1].observation.metrics[0].resets_at = "2027-01-17T10:30:00Z";
   const open = usage("opencode"); open.entries[0].observation.metrics[0].value = 0; open.entries[0].observation.metrics[0].limit_reached = true;
-  vi.mocked(factoryApi.agentUsage).mockImplementation(async agent => structuredClone(agent === "codex" ? response : open));
+  vi.mocked(factoryApi.agentUsage).mockImplementation(async agent => structuredClone(agent === "codex" ? response : agent === "opencode" ? open : usage(agent)));
   const user = userEvent.setup(); render(<AgentUsageDialog onClose={vi.fn()} />);
   await screen.findByRole("heading", { name: "Unbound Codex" });
   expect(screen.getByText("Remaining percentage is not available from this OpenCode response.")).toBeTruthy();
@@ -179,7 +179,7 @@ it("keeps valid rows on a partial failure, updates siblings and does not reinter
 it("shows a retryable initial failure without substituting a quota", async () => {
   vi.mocked(factoryApi.agentUsage).mockRejectedValue(new Error("fixture-secret"));
   render(<AgentUsageDialog onClose={vi.fn()} />);
-  await waitFor(() => expect(screen.getAllByRole("alert").length).toBe(2));
+  await waitFor(() => expect(screen.getAllByRole("alert").length).toBe(3));
   expect(screen.queryByText(/Remaining:|Used:|Reported usage:|Limit reached|fixture-secret/)).toBeNull();
   expectNoAnnotations(screen.getByRole("dialog"));
   expect(screen.queryByRole("progressbar")).toBeNull();
@@ -312,27 +312,30 @@ it("explains an available account with no compatible quota", async () => {
   expectNoAnnotations(screen.getByRole("dialog"));
 });
 
-it("keeps Refresh disabled until both refreshed sources settle", async () => {
+it("keeps Refresh disabled until all refreshed sources settle", async () => {
   const codex = deferred<AgentUsage>();
   const open = deferred<AgentUsage>();
+  const antigravity = deferred<AgentUsage>();
   const user = userEvent.setup();
   render(<AgentUsageDialog onClose={vi.fn()} />);
   await screen.findByRole("progressbar");
   await waitFor(() => expect(
     (screen.getByRole("button", { name: "Refresh" }) as HTMLButtonElement).disabled
   ).toBe(false));
-  expect(factoryApi.agentUsage).toHaveBeenCalledTimes(2);
+  expect(factoryApi.agentUsage).toHaveBeenCalledTimes(3);
   vi.mocked(factoryApi.agentUsage).mockImplementation(agent =>
-    agent === "codex" ? codex.promise : open.promise);
+    agent === "codex" ? codex.promise : agent === "opencode" ? open.promise : antigravity.promise);
   await user.click(screen.getByRole("button", { name: "Refresh" }));
   const refresh = screen.getByRole("button", { name: "Refresh" }) as HTMLButtonElement;
   expect(refresh.disabled).toBe(true);
-  expect(factoryApi.agentUsage).toHaveBeenCalledTimes(4);
+  expect(factoryApi.agentUsage).toHaveBeenCalledTimes(6);
   await user.click(refresh);
-  expect(factoryApi.agentUsage).toHaveBeenCalledTimes(4);
+  expect(factoryApi.agentUsage).toHaveBeenCalledTimes(6);
   await act(async () => codex.resolve(usage()));
   expect(refresh.disabled).toBe(true);
   await act(async () => open.resolve(usage("opencode")));
+  expect(refresh.disabled).toBe(true);
+  await act(async () => antigravity.resolve(usage("antigravity")));
   await waitFor(() => expect(refresh.disabled).toBe(false));
   expect(factoryApi.agentUsage).toHaveBeenCalledWith("codex");
   expect(factoryApi.agentUsage).toHaveBeenCalledWith("opencode");
@@ -441,7 +444,7 @@ describe("local usage clock", () => {
     expect(within(row).queryByText(/Resets in -/)).toBeNull();
     expect(bar.getAttribute("aria-valuenow")).toBe("73");
     expect((bar.firstElementChild as HTMLElement).style.width).toBe("73%");
-    expect(factoryApi.agentUsage).toHaveBeenCalledTimes(2);
+    expect(factoryApi.agentUsage).toHaveBeenCalledTimes(3);
   });
 
   it("keeps counting the previous reset after a failed Refresh", async () => {
@@ -464,7 +467,7 @@ describe("local usage clock", () => {
     expect(within(region).getByText("Reset time reached")).toBeTruthy();
     expect(within(region).getByText("Previous data. Refresh failed.")).toBeTruthy();
     expect(screen.queryByText(/fixture-secret/)).toBeNull();
-    expect(factoryApi.agentUsage).toHaveBeenCalledTimes(4);
+    expect(factoryApi.agentUsage).toHaveBeenCalledTimes(6);
   });
 
   it("uses the new reset and window metadata after a successful Refresh", async () => {
@@ -489,7 +492,7 @@ describe("local usage clock", () => {
     expect(screen.queryByText("Previous data. Refresh failed.")).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
     expect(within(node).getByText("Resets in 23h 59m")).toBeTruthy();
-    expect(factoryApi.agentUsage).toHaveBeenCalledTimes(4);
+    expect(factoryApi.agentUsage).toHaveBeenCalledTimes(6);
   });
 
   it("keeps every account and window independent, including a weekly reset due soon", async () => {
@@ -539,7 +542,7 @@ describe("local usage clock", () => {
     expect(descriptions.size).toBe(3);
     await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
     assertRows(true);
-    expect(factoryApi.agentUsage).toHaveBeenCalledTimes(2);
+    expect(factoryApi.agentUsage).toHaveBeenCalledTimes(3);
   });
 
   it.each([
@@ -554,7 +557,7 @@ describe("local usage clock", () => {
     });
     const codex = usage(); codex.status = "no_accounts"; codex.entries = [];
     vi.mocked(factoryApi.agentUsage).mockImplementation(async agent =>
-      structuredClone(agent === "opencode" ? open : codex));
+      structuredClone(agent === "opencode" ? open : agent === "codex" ? codex : usage(agent)));
     await act(async () => { render(<AgentUsageDialog onClose={vi.fn()} />); });
     const bar = screen.getByRole("progressbar", { name: `OpenCode OpenCode Console ${label} remaining` });
     const metricNode = bar.closest(".usage-metric") as HTMLElement;
@@ -581,11 +584,11 @@ describe("local usage clock", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(vi.getTimerCount()).toBe(baseline);
     await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
-    expect(factoryApi.agentUsage).toHaveBeenCalledTimes(2);
+    expect(factoryApi.agentUsage).toHaveBeenCalledTimes(3);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Open usage" })); });
     expect(screen.getByText("Resets in 1m")).toBeTruthy();
     expect(vi.getTimerCount()).toBe(baseline + 1);
-    expect(factoryApi.agentUsage).toHaveBeenCalledTimes(4);
+    expect(factoryApi.agentUsage).toHaveBeenCalledTimes(6);
   });
 
   it("keeps exactly one clock through StrictMode effect replay and clears it on unmount", async () => {
@@ -594,7 +597,7 @@ describe("local usage clock", () => {
     await act(async () => { mounted = render(<StrictMode><AgentUsageDialog onClose={vi.fn()} /></StrictMode>); });
     expect(vi.getTimerCount()).toBe(baseline + 1);
     const calls = vi.mocked(factoryApi.agentUsage).mock.calls.length;
-    expect(calls).toBe(4);
+    expect(calls).toBe(6);
     await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
     expect(factoryApi.agentUsage).toHaveBeenCalledTimes(calls);
     mounted.unmount();
@@ -613,6 +616,33 @@ describe("local usage clock", () => {
     vi.setSystemTime(new Date("2027-01-15T10:14:30Z"));
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     expect(screen.getByText("Resets in <1m")).toBeTruthy();
-    expect(factoryApi.agentUsage).toHaveBeenCalledTimes(2);
+    expect(factoryApi.agentUsage).toHaveBeenCalledTimes(3);
   });
+});
+
+it("shows Antigravity quota by model group and window and clears it on a failed refresh", async () => {
+  const agy = usage("antigravity");
+  agy.entries.push({
+    ...usage().entries[0], id: "antigravity:cli", label: "CLI account", email: null,
+    observation: { status: "available", code: null, metrics: [{
+      id: "gemini-5h", label: "Gemini Models", kind: "remaining", derivation: null,
+      unit: "percent", value: 48.257, period: "300 minutes",
+      resets_at: "2027-01-15T08:02:00Z", limit_reached: false,
+    }] },
+  });
+  let fail = false;
+  vi.mocked(factoryApi.agentUsage).mockImplementation(async agent =>
+    agent === "antigravity" ? (fail ? usageError(agent) : agy) : usage(agent));
+  const user = userEvent.setup();
+  render(<AgentUsageDialog onClose={vi.fn()} />);
+  const region = within(screen.getByRole("region", { name: "Antigravity" }));
+  const bar = await region.findByRole("progressbar", {
+    name: "Antigravity CLI account Gemini Models 5 hour window remaining",
+  });
+  expect(bar.getAttribute("aria-valuenow")).toBe("48.257");
+  expect(region.getByText("Remaining: 48.26%")).toBeTruthy();
+  fail = true;
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(await region.findByRole("alert")).toBeTruthy();
+  expect(region.queryByRole("progressbar")).toBeNull();
 });

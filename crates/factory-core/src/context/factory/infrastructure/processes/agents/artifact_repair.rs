@@ -151,11 +151,7 @@ fn build_repair_command(
     contract: &str,
 ) -> Result<Command> {
     let codex = ctx.node.agent == "codex";
-    let executable = if codex {
-        &ctx.settings.commands.codex
-    } else {
-        &ctx.settings.commands.opencode
-    };
+    let executable = ctx.settings.commands.for_agent(&ctx.node.agent)?;
     let mut cmd = Command::new(resolve_command(executable));
     cmd.current_dir(ctx.workspace)
         .env("PWD", ctx.workspace)
@@ -204,6 +200,8 @@ fn build_repair_command(
             ));
         }
         cmd.arg("-");
+    } else if ctx.node.agent == "antigravity" {
+        super::antigravity::configure(&mut cmd, ctx.node, schema_path, None, "read");
     } else {
         cmd.args([
             "run",

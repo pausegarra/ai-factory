@@ -4,10 +4,14 @@ import { deferred } from "../../../fixtures/notices";
 import { usage, usageError } from "../../../fixtures/usage";
 import type { AgentUsage } from "../../../../src/context/factory/domain/types";
 afterEach(() => vi.useRealTimers());
-it("starts both agents, publishes each independently and rejects duplicate refresh", async () => {
+it("starts all agents, publishes each independently and rejects duplicate refresh", async () => {
   const codex = deferred<AgentUsage>(), opencode = deferred<AgentUsage>();
   let view!: UsageView;
-  const load = vi.fn(agent => agent === "codex" ? codex.promise : opencode.promise);
+  const load = vi.fn((agent: AgentUsage["agent"]) => {
+    if (agent === "codex") return codex.promise;
+    if (agent === "opencode") return opencode.promise;
+    return Promise.resolve(usage(agent));
+  });
   const session = new AgentUsageSession(load, value => { view = value; });
   expect(load).not.toHaveBeenCalled();
   const pending = session.refresh();
@@ -16,7 +20,7 @@ it("starts both agents, publishes each independently and rejects duplicate refre
   opencode.resolve(usage("opencode")); await Promise.resolve(); await Promise.resolve();
   expect(view.opencode.entries[0].entry.observation.metrics[0].value).toBe(37);
   expect(view.opencode.loading).toBe(false); expect(view.codex.loading).toBe(true);
-  expect(load).toHaveBeenCalledTimes(2);
+  expect(load).toHaveBeenCalledTimes(3);
   codex.resolve(usage()); await pending;
   expect(view.codex.entries[0].entry.observation.metrics[0].value).toBe(73);
   session.close();
@@ -77,7 +81,7 @@ it("does not poll or carry a closed session cache", async () => {
   vi.useFakeTimers(); const load = vi.fn(async agent => usage(agent)); let view!: UsageView;
   const session = new AgentUsageSession(load, next => { view = next; });
   await session.refresh(); await vi.advanceTimersByTimeAsync(60000);
-  expect(load).toHaveBeenCalledTimes(2); session.close();
+  expect(load).toHaveBeenCalledTimes(3); session.close();
   const next = new AgentUsageSession(async agent => usageError(agent), value => { view = value; });
   await next.refresh(); expect(view.codex.entries).toEqual([]); next.close();
 });

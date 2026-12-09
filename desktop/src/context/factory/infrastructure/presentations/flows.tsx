@@ -23,12 +23,13 @@ import {
   X,
 } from "@phosphor-icons/react";
 import type {
+  Agent,
   Flow,
   FlowNode,
   Settings,
   Trigger,
 } from "../../domain/types";
-import { TRIGGERS } from "../../domain/types";
+import { AGENT_NAMES, TRIGGERS } from "../../domain/types";
 import { connectNodes, removeNode, validateFlow } from "../../domain/rules";
 import { Empty, Field, Notice } from "./ui";
 import { noticeText } from "./notice-content";
@@ -51,7 +52,7 @@ function AgentBox({ data, selected }: NodeProps<AgentNode>) {
       </div>
       <strong>{data.step.name || "Untitled"}</strong>
       <span className="agent-node-sub">
-        {data.step.agent === "codex" ? "Codex" : "OpenCode"}
+        {AGENT_NAMES[data.step.agent]}
         <span>·</span>
         {data.step.access === "write" ? "Write" : "Read"}
       </span>
@@ -476,7 +477,7 @@ export function FlowsPage({
                     value={node.agent}
                     onChange={(e) =>
                       updateNode({
-                        agent: e.target.value as "codex" | "opencode",
+                        agent: e.target.value as Agent,
                         model: "",
                         effort: "",
                       })
@@ -484,9 +485,10 @@ export function FlowsPage({
                   >
                     <option value="codex">Codex</option>
                     <option value="opencode">OpenCode</option>
+                    <option value="antigravity">Antigravity</option>
                   </select>
                 </Field>
-                <AgentModelFields node={node} command={settings.commands[node.agent]} boundAccountId={defaultCodexAccountId} onChange={updateNode} />
+                <AgentModelFields node={node} command={settings.commands[node.agent] ?? "agy"} boundAccountId={defaultCodexAccountId} onChange={updateNode} />
                 <TokenAgentFields node={node} sources={settings.source_connectors} commands={settings.commands} bindings={settings.codex_bindings} onChange={updateNode} />
                 <Field label="Workspace access">
                   <select

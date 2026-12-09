@@ -1,3 +1,4 @@
+mod antigravity;
 mod artifact_repair;
 mod invocation;
 pub(crate) mod issue_workspace;
@@ -760,6 +761,14 @@ async fn execute_node(
     cancel: CancellationToken,
 ) -> Result<Value> {
     let (workspace, memory) = paths;
+    if node.agent == "antigravity" && release_publication::allowed(event, node) {
+        return Ok(json!({
+            "status": "blocked",
+            "summary": "Antigravity does not support Release publication. Choose Codex or OpenCode for this step.",
+            "artifacts": [],
+            "data": {}
+        }));
+    }
     ensure!(!cancel.is_cancelled(), "Run cancelled before agent launch");
     let version_context = if node.id == VERSION_BUMP_NODE_ID {
         ensure!(
@@ -880,11 +889,7 @@ async fn execute_node(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    let command = if node.agent == "codex" {
-        &settings.commands.codex
-    } else {
-        &settings.commands.opencode
-    };
+    let command = settings.commands.for_agent(&node.agent)?;
     let mut cmd = Command::new(resolve_command(command));
     // OpenCode resolves its session directory from PWD before checking process.cwd().
     cmd.current_dir(workspace)
@@ -1000,6 +1005,8 @@ async fn execute_node(
             release_publication::configure_codex(&mut cmd)?;
         }
         cmd.arg("-");
+    } else if node.agent == "antigravity" {
+        antigravity::configure(&mut cmd, node, &schema_path, Some(memory), &node.access);
     } else {
         cmd.args([
             "run",

@@ -1,3 +1,4 @@
+mod antigravity;
 mod codex;
 mod opencode;
 
@@ -91,6 +92,14 @@ async fn read_with_timeout(
                 return Err(UsageCode::QueryFailed);
             }
             Ok(opencode::parse(&value))
+        } else if query.agent == "antigravity" {
+            let (_, bytes, success) =
+                run(&query, &["usage", "--json"], false, deadline, &cancel).await?;
+            if !success {
+                return Err(UsageCode::QueryFailed);
+            }
+            let value = serde_json::from_slice(&bytes).map_err(|_| UsageCode::Protocol)?;
+            antigravity::parse(&value)
         } else {
             Err(UsageCode::Unsupported)
         }
@@ -109,7 +118,7 @@ async fn read_with_timeout(
     }
 }
 
-use super::agents::{configure_codex_home, resolve_command, ProcessTree};
+use super::agents::{clean_env, configure_codex_home, resolve_command, ProcessTree};
 use serde_json::Value;
 use std::process::Stdio;
 use tokio::{
@@ -145,6 +154,9 @@ async fn run(
         if let Some(home) = query.codex_home {
             configure_codex_home(&mut command, home);
         }
+    }
+    if query.agent == "antigravity" {
+        clean_env(&mut command);
     }
     #[cfg(unix)]
     command.process_group(0);

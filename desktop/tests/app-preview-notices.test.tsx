@@ -43,6 +43,6 @@ it("opens contextual usage preview without native account calls", async () => {
   await screen.findByRole("heading", { name: "Factory overview." });
   fireEvent.click(screen.getByRole("button", { name: "View Usage" }));
   await screen.findByRole("dialog", { name: "Agent usage" });
-  expect((await screen.findAllByText("Open AI Factory desktop to view agent usage.")).length).toBe(2);
+  expect((await screen.findAllByText("Open AI Factory desktop to view agent usage.")).length).toBe(3);
   expect(invoke).not.toHaveBeenCalled();
 });

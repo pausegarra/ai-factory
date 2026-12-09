@@ -21,7 +21,10 @@ pub(crate) async fn discover_with_home(
     directory: &Path,
     home: Option<&Path>,
 ) -> Result<Vec<AgentModel>> {
-    ensure!(["codex", "opencode"].contains(&agent), "Unsupported agent");
+    ensure!(
+        ["codex", "opencode", "antigravity"].contains(&agent),
+        "Unsupported agent"
+    );
     let password = uuid::Uuid::new_v4().to_string();
     let mut command = Command::new(resolve_command(executable));
     if agent == "codex" {
@@ -30,6 +33,8 @@ pub(crate) async fn discover_with_home(
             super::agents::configure_codex_home(&mut command, home);
             command.args(["--config", "cli_auth_credentials_store=\"file\""]);
         }
+    } else if agent == "antigravity" {
+        command.arg("models");
     } else {
         command
             .args(["serve", "--hostname", "127.0.0.1", "--port", "0"])
@@ -72,6 +77,19 @@ pub(crate) async fn discover_with_home(
                 ensure!(cursors.insert(next.to_owned()), "Codex repeated a model page");
             }
             bail!("Codex model pagination limit reached")
+        } else if agent == "antigravity" {
+            let mut models = Vec::new();
+            while let Some(line) = lines.next_line().await? {
+                if let Some((id, name)) = line.split_once('\t') {
+                    let id = id.trim();
+                    let name = name.trim();
+                    if !id.is_empty() && !name.is_empty() {
+                        models.push(AgentModel { id: id.into(), name: name.into(), efforts: vec![] });
+                    }
+                }
+            }
+            ensure!(child.wait().await?.success(), "Antigravity model discovery failed; check your agy login");
+            Ok(models)
         } else {
             for _ in 0..100 {
                 let line = lines.next_line().await?.context("OpenCode stopped before model discovery; check CLI setup")?;

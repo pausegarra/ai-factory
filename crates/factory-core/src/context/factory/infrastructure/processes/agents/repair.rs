@@ -114,6 +114,8 @@ fn correction_command(
             ));
         }
         command.arg("-");
+    } else if node.agent == "antigravity" {
+        super::antigravity::configure(&mut command, node, schema_path, None, "read");
     } else {
         command.args([
             "run",
@@ -239,6 +241,7 @@ async fn correct_response(
         .context("Cannot start restricted response correction CLI")?;
     let mut tree = ProcessTree::attach(&mut child)?;
     let mut stdin = child.stdin.take().unwrap();
+    let prompt = super::antigravity::encode_prompt(&context.node.agent, &prompt);
     let input = tokio::spawn(async move {
         stdin.write_all(prompt.as_bytes()).await?;
         stdin.shutdown().await
@@ -290,7 +293,11 @@ async fn correct_response(
     ensure!(status.success(), "Correction agent exited with {status}");
     stderr?;
     let output = output?;
-    let raw = file_result.or_else(|| extract_result(&output));
+    let raw = if context.node.agent == "antigravity" {
+        super::antigravity::extract_result(&output)?
+    } else {
+        file_result.or_else(|| extract_result(&output))
+    };
     Ok(raw)
 }
 

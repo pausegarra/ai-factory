@@ -4,7 +4,7 @@ Desktop app for local GitHub automation through visual workflows and CLI agents.
 
 ## Run locally
 
-Install Node.js 22.12+, Rust 1.93.1+, Git and the [native Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). Install the Codex CLI or OpenCode CLI for the agents you use. Connect Codex accounts in Settings → Agents; authenticate OpenCode through its default CLI.
+Install Node.js 22.12+, Rust 1.93.1+, Git and the [native Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). Install the CLI for the agents you use. Connect Codex accounts in Settings → Agents. Authenticate OpenCode and Antigravity through their own CLIs.
 
 ```sh
 npm ci
@@ -13,6 +13,8 @@ npm run dev
 ```
 
 `npm run dev` starts the native app and Rust engine. `npm --prefix desktop run dev` starts an explicit browser preview without a backend. Commands can be configured as absolute executable paths when your desktop session has a limited PATH.
+
+To try Antigravity, sign in once by running `agy` in a terminal, then select **Antigravity** on a workflow step. The default executable is `agy`, configurable under **Settings → General → Agents and tools**. Factory uses the CLI's active account and lists the models returned by `agy models`. The integration requires a CLI with session settings and structured streaming output, verified with 1.5.18. Use a test repository for a first run. For direct Release publication, choose Codex or OpenCode.
 
 ## Set up your factory
 
@@ -280,8 +282,10 @@ The opt-in flag lets the verifier normalize three ELF padding bytes in the downl
 
 ### Agent usage
 
-Choose **View Usage** at the bottom of the sidebar to query every configured Codex account (including accounts without a GitHub profile binding) and the configured OpenCode CLI. **Refresh** requests a new snapshot while the dialog is open. Nothing is polled in the background and no usage history is saved.
+Choose **View Usage** at the bottom of the sidebar to query every configured Codex account (including accounts without a GitHub profile binding) and the configured OpenCode and Antigravity CLIs. **Refresh** requests a new snapshot while the dialog is open. Nothing is polled in the background and no usage history is saved.
 
-Each compatible quota window shows an accessible remaining percentage bar and its reset time when reported. Account and window labels keep multiple quotas distinct. Codex remaining percentages are calculated as 100% minus reported usage for each quota window. Absolute token amounts are not inferred. Pending and failed accounts stay visible without invented percentages. Failed refreshes retain the previous valid percentages and reset times with a stale notice; their original check time is retained internally.
+Each compatible quota window shows an accessible remaining percentage bar and its reset time when reported. Account and window labels keep multiple quotas distinct. Codex remaining percentages are calculated as 100% minus reported usage for each quota window. Absolute token amounts are not inferred. Pending and failed accounts stay visible without invented percentages. Codex and OpenCode retain the previous valid percentages and reset times after a failed refresh, with a stale notice.
 
 OpenCode uses the experimental Console/Go usage API through a temporary private CLI process. Reported percentages keep their original meaning and are not displayed as remaining bars. If no explicit remaining percentage is available, the dialog shows a brief explanation. Historical stats are never interpreted as remaining quota. Versions without compatible API/standalone support show an explanation. An explicit absent Console session does not imply that credentials for other providers are missing.
+
+Antigravity uses `agy usage --json` to show the active CLI account’s five-hour and weekly quotas per model group. When the CLI has no scheduled reset for a window, the dialog displays the quota without a reset date.
