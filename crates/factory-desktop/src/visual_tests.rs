@@ -17,6 +17,7 @@ pub(super) async fn run(
     window_handle
         .update(cx, |_, window, _| window.resize(dimensions))
         .unwrap();
+    check_sync_animation(cx, window_handle, view).await;
     for page in [0, 1, 2, 11, 3, 4, 6, 7, 8, 12, 9, 10, 5] {
         cx.background_executor()
             .timer(Duration::from_millis(300))
@@ -94,6 +95,46 @@ pub(super) async fn run(
             assert!(w.dispatch_keystroke(Keystroke::parse("cmd-q").unwrap(), cx));
         })
         .unwrap();
+}
+
+async fn check_sync_animation(cx: &mut AsyncApp, handle: AnyWindowHandle, view: &Entity<Desktop>) {
+    cx.background_executor()
+        .timer(Duration::from_millis(300))
+        .await;
+    let capture = |cx: &mut AsyncApp| {
+        handle
+            .update(cx, |_, window, _| {
+                let frame = window.render_to_image().unwrap();
+                let scale = window.scale_factor();
+                let width = (190. * scale) as u32;
+                let height = (72. * scale) as u32;
+                image::imageops::crop_imm(&frame, frame.width() - width, 0, width, height)
+                    .to_image()
+            })
+            .unwrap()
+    };
+    for (manual, automatic) in [(true, false), (false, true), (false, false)] {
+        view.update(cx, |v, cx| v.set_syncing_for_test(manual, automatic, cx));
+        handle
+            .update(cx, |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+        cx.background_executor()
+            .timer(Duration::from_millis(150))
+            .await;
+        let before = capture(cx);
+        cx.background_executor()
+            .timer(Duration::from_millis(300))
+            .await;
+        assert_eq!(
+            before != capture(cx),
+            manual || automatic,
+            "Expected rotation only while syncing (manual={manual}, automatic={automatic})"
+        );
+    }
+    eprintln!("Sync icon rotates during manual and automatic sync and stops when idle");
 }
 
 pub(super) async fn window_size(cx: &mut AsyncApp, handle: AnyWindowHandle) {

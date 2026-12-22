@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Duration;
 
 const NAV: [(Page, &str, &str, &str); 6] = [
     (Page::Overview, "Overview", "chart-bar", "chart-bar-fill"),
@@ -199,7 +200,14 @@ impl Render for Desktop {
                 button("sync", "", false, cx, |this, _, cx| this.sync(cx))
                     .h(px(32.))
                     .bg(rgb(0x1f1f1f))
-                    .child(icon("arrow-clockwise", 15., 0xb1b1af))
+                    .child(
+                        icon("arrow-clockwise", 15., 0xb1b1af).when(syncing, |icon| {
+                            icon.with_timed_transformation(TimedTransformation::rotation(
+                                Duration::from_millis(1200),
+                                Transformation::default(),
+                            ))
+                        }),
+                    )
                     .child(if syncing { "Syncing…" } else { "Sync now" }),
             );
         let mut content = col().w_full().p(padding).gap(px(16.)).flex_none();
@@ -324,6 +332,17 @@ impl Render for Desktop {
 
 #[cfg(all(feature = "visual-tests", debug_assertions, target_os = "macos"))]
 impl Desktop {
+    pub(crate) fn set_syncing_for_test(
+        &mut self,
+        manual: bool,
+        automatic: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.polling = manual;
+        self.snapshot["service"]["polling"] = json!(automatic);
+        cx.notify();
+    }
+
     pub(crate) fn edit_command(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.inputs["command-codex"].update(cx, |field, cx| {
             field.replace_all("fixture-codex", window, cx)
