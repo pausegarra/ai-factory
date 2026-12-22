@@ -13,6 +13,7 @@ pub(crate) enum IssueNodeCommentFailure {
     PaginationIncomplete,
     Stopped,
     RunUnavailable,
+    Deferred(chrono::DateTime<chrono::Utc>),
 }
 impl IssueNodeCommentFailure {
     pub fn code(self) -> &'static str {
@@ -27,6 +28,7 @@ impl IssueNodeCommentFailure {
             Self::PaginationIncomplete => "pagination_incomplete",
             Self::Stopped => "stopped",
             Self::RunUnavailable => "run_unavailable",
+            Self::Deferred(_) => "deferred",
         }
     }
 }

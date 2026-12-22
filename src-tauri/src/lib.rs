@@ -163,6 +163,57 @@ async fn open_codex_login(
 }
 
 #[tauri::command]
+async fn open_azure_run_resource(
+    app: tauri::AppHandle,
+    state: State<'_, DesktopState>,
+    run_id: String,
+) -> Result<(), String> {
+    let factory = state.factory.clone();
+    let url = blocking(move || {
+        let detail = factory.run_detail(&run_id)?;
+        Ok(detail.run.azure_resource_url()?.to_owned())
+    })
+    .await?;
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|_| "Cannot open the Azure resource in your browser".into())
+}
+
+#[tauri::command]
+async fn open_azure_published_pr(
+    app: tauri::AppHandle,
+    state: State<'_, DesktopState>,
+    run_id: String,
+) -> Result<(), String> {
+    let factory = state.factory.clone();
+    let detail = blocking(move || factory.run_detail(&run_id)).await?;
+    let pr = detail.azure_published_pr.ok_or("No published Azure PR")?;
+    let identity = detail.event.azure_devops.ok_or("Missing Azure identity")?;
+    let url = tauri::Url::parse(&pr.url).map_err(|_| "Invalid published Azure PR URL")?;
+    let number = pr.number.to_string();
+    let valid_path = url.path_segments().is_some_and(|segments| {
+        let segments: Vec<_> = segments.collect();
+        matches!(segments.as_slice(), [org, project, "_git", repo, "pullrequest", id]
+            if *org == identity.organization && !project.is_empty()
+                && !repo.is_empty() && *id == number)
+    });
+    if url.scheme() != "https"
+        || url.host_str() != Some("dev.azure.com")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !valid_path
+    {
+        return Err("Invalid published Azure PR URL".into());
+    }
+    app.opener()
+        .open_url(url.as_str(), None::<&str>)
+        .map_err(|_| "Cannot open the Azure PR in your browser".into())
+}
+
+#[tauri::command]
 async fn get_snapshot(state: State<'_, DesktopState>) -> Result<Snapshot, String> {
     let factory = state.factory.clone();
     blocking(move || factory.snapshot()).await
@@ -355,6 +406,8 @@ pub fn run() {
             save_settings,
             get_snapshot,
             get_run_detail,
+            open_azure_run_resource,
+            open_azure_published_pr,
             get_logs,
             cancel_run,
             retry_run,

@@ -103,5 +103,5 @@ it("isolates multiple Google Chat connectors from Telegram and restores focus af
 it("explains missing profiles and never renders GitHub token values",()=>{
   const c=newGoogleChatConnector("chat");const s=settings();s.source_connectors[0].token="PRIVATE_GITHUB";
   const view=render(<NotificationsPage settings={{...s,notification_connectors:[c]}} onSave={vi.fn()}/>);openConnector("Google Chat");expect(document.body.innerHTML).not.toContain("PRIVATE_GITHUB");
-  view.rerender(<NotificationsPage settings={{...s,source_connectors:[],notification_connectors:[c]}} onSave={vi.fn()}/>);expect(screen.getByText("Add a GitHub Issues connector in Sources to enable this connector.")).toBeTruthy();
+  view.rerender(<NotificationsPage settings={{...s,source_connectors:[],notification_connectors:[c]}} onSave={vi.fn()}/>);expect(screen.getByText("Add a source connector in Sources to enable this connector.")).toBeTruthy();
 });

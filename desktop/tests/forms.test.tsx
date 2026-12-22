@@ -77,7 +77,7 @@ it("explains temporary workspaces without local repository controls", () => {
   );
 
   expect(screen.getByRole("heading", { name: "Temporary workspaces" })).toBeTruthy();
-  expect(screen.getByText(/cloned automatically from GitHub for each run/i)).toBeTruthy();
+  expect(screen.getByText(/cloned automatically from configured sources for each run/i)).toBeTruthy();
   expect(screen.getByText("/app/data/workspaces/<run-id>")).toBeTruthy();
   expect(screen.getByText(/deleted after success, failure, or cancellation/i)).toBeTruthy();
   expect(screen.getByText(/logs, results, and declared artifacts are kept outside/i)).toBeTruthy();
@@ -324,7 +324,7 @@ it.each(["poll interval"])("saves unrelated %s edits with a legacy dotted node I
   const save = vi.fn().mockResolvedValue(undefined);
   render(<SettingsPage settings={value} onSave={save} appDir="/app" />);
 
-  fireEvent.change(screen.getByLabelText("GitHub poll interval · seconds"), {
+  fireEvent.change(screen.getByLabelText("Source poll interval · seconds"), {
     target: { value: "30" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
@@ -341,7 +341,7 @@ it("Settings validates latest activation metadata instead of stale draft flows",
   const value = settings();
   const save = vi.fn().mockResolvedValue(undefined);
   const view = render(<SettingsPage settings={value} onSave={save} appDir="/app" />);
-  fireEvent.change(screen.getByLabelText("GitHub poll interval · seconds"), { target: { value:"30" } });
+  fireEvent.change(screen.getByLabelText("Source poll interval · seconds"), { target: { value:"30" } });
   const latest = structuredClone(value);
   latest.flows[0].profile_activation = { work: false };
   view.rerender(<SettingsPage settings={latest} onSave={save} appDir="/app" />);
@@ -350,7 +350,7 @@ it("Settings validates latest activation metadata instead of stale draft flows",
   expect(save.mock.calls[0][0]).toMatchObject({ source_connectors: value.source_connectors, flows: latest.flows });
   latest.flows[0].profile_activation = { work: "bad" } as unknown as Record<string, boolean>;
   view.rerender(<SettingsPage settings={structuredClone(latest)} onSave={save} appDir="/app" />);
-  fireEvent.change(screen.getByLabelText("GitHub poll interval · seconds"), { target: { value:"31" } });
+  fireEvent.change(screen.getByLabelText("Source poll interval · seconds"), { target: { value:"31" } });
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
   expect(screen.getByRole("alert").textContent).toMatch(/activation must contain booleans/);
   expect(save).toHaveBeenCalledTimes(1);
@@ -488,7 +488,7 @@ it("shows empty profile help and lets users remove inactive overrides", async ()
   const save = vi.fn().mockResolvedValue(undefined);
   render(<FlowsPage settings={value} onSave={save} />);
   fireEvent.click(screen.getByText("Plan", { exact: true }));
-  expect(within(screen.getByRole("region",{name:"GitHub token overrides"})).getByText(/Add a GitHub Issues connector in Sources/)).toBeTruthy();
+  expect(within(screen.getByRole("region",{name:"Source token overrides"})).getByText(/Add a source connector in Sources/)).toBeTruthy();
   expect(screen.getByRole("group", { name: "Unavailable source: removed" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Remove override for removed" }));
   expect(screen.queryByRole("group", { name: "Unavailable source: removed" })).toBeNull();
@@ -754,4 +754,29 @@ it("saves an explicit Release ceiling and then restores global inheritance", asy
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
   await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
   expect(save.mock.calls[1][0].trigger_max_concurrent).toEqual({});
+});
+
+it("configures step overrides for an Azure-only Boards source", async () => {
+  const value = settings();
+  const scope = {project_id:"11111111-1111-4111-8111-111111111111",repository_id:"22222222-2222-4222-8222-222222222222"};
+  value.source_connectors = [{...value.source_connectors[0],id:"azure",label:"Azure",type:"azure_devops",account:"33333333-3333-4333-8333-333333333333",
+    azure_devops:{organization:"contoso",repositories:[scope],boards:[scope]}}];
+  const save = vi.fn().mockResolvedValue(undefined);
+  render(<FlowsPage settings={value} onSave={save} />);
+  expect(screen.getByText(/Azure Boards Work Items/)).toBeTruthy();
+  fireEvent.click(screen.getByText("Plan", {exact:true}));
+  const overrides = within(screen.getByRole("region",{name:"Source token overrides"}));
+  fireEvent.change(overrides.getByLabelText("Agent for Azure"), {target:{value:"opencode"}});
+  fireEvent.click(screen.getByRole("button",{name:"Save workflow"}));
+  await waitFor(() => expect(save).toHaveBeenCalled());
+  expect(save.mock.calls[0][0].flows[0].nodes[0].token_overrides).toEqual({azure:{agent:"opencode",model:"",effort:""}});
+});
+
+
+it("describes shared settings for an Azure-only installation", () => {
+  const value = settings();
+  value.source_connectors = [{...value.source_connectors[0],type:"azure_devops"}];
+  render(<SettingsPage settings={value} onSave={vi.fn()} appDir="/fixture" />);
+  expect(screen.getByLabelText("Source poll interval · seconds")).toBeTruthy();
+  expect(screen.getByText(/Repositories are cloned automatically from configured sources/)).toBeTruthy();
 });

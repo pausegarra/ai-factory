@@ -179,3 +179,86 @@ fn pull_request_authors_predicate_respects_mode_empty_and_login() {
     assert!(s.allows_pull_request_author(None));
     assert_eq!(s.pull_request_authors, ["first", "SECOND", "build[bot]"]);
 }
+
+fn azure_source_json() -> serde_json::Value {
+    json!({
+        "id": "azure", "label": "Azure", "type": "azure_devops",
+        "account": "33333333-3333-4333-8333-333333333333",
+        "azure_devops": {
+            "organization": " Contoso ",
+            "repositories": [{
+                "project_id": "11111111-1111-4111-8111-111111111111",
+                "repository_id": "22222222-2222-4222-8222-222222222222"
+            }]
+        }
+    })
+}
+
+#[test]
+fn azure_source_validates_and_round_trips() {
+    let settings: Settings = serde_json::from_value(json!({
+        "source_connectors": [azure_source_json()]
+    }))
+    .unwrap();
+    let encoded = serde_json::to_value(&settings).unwrap();
+    assert_eq!(encoded["source_connectors"][0]["type"], "azure_devops");
+    assert_eq!(
+        encoded["source_connectors"][0]["azure_devops"]["organization"],
+        "contoso"
+    );
+    let restored: Settings = serde_json::from_value(encoded.clone()).unwrap();
+    assert_eq!(serde_json::to_value(restored).unwrap(), encoded);
+}
+
+#[test]
+fn azure_source_rejects_bad_scope() {
+    for org in ["", "../contoso", "https://contoso", "a b", "-abc", "abc-"] {
+        let mut raw = azure_source_json();
+        raw["azure_devops"]["organization"] = json!(org);
+        assert!(serde_json::from_value::<Settings>(json!({"source_connectors":[raw]})).is_err());
+    }
+    let mut raw = azure_source_json();
+    raw["azure_devops"]["repositories"] = json!([]);
+    assert!(serde_json::from_value::<Settings>(json!({"source_connectors":[raw]})).is_err());
+}
+
+#[test]
+fn azure_source_rejects_invalid_uuid_and_ambiguous_boards_mapping() {
+    let source = azure_source_json();
+    let rejects = |raw| {
+        assert!(serde_json::from_value::<Settings>(json!({"source_connectors":[raw]})).is_err())
+    };
+    for id in ["invalid", "00000000-0000-0000-0000-000000000000"] {
+        let mut raw = source.clone();
+        raw["azure_devops"]["repositories"][0]["repository_id"] = json!(id);
+        rejects(raw);
+    }
+    let mut raw = source.clone();
+    let other = json!({"project_id":"11111111-1111-4111-8111-111111111111","repository_id":"44444444-4444-4444-8444-444444444444"});
+    raw["azure_devops"]["boards"] = json!([other]);
+    rejects(raw.clone());
+    raw["azure_devops"]["repositories"]
+        .as_array_mut()
+        .unwrap()
+        .push(other);
+    raw["azure_devops"]["boards"] = raw["azure_devops"]["repositories"].clone();
+    rejects(raw);
+    assert!(serde_json::from_value::<Settings>(json!({"source_connectors":[source]})).is_ok());
+}
+
+#[test]
+fn azure_source_capabilities_require_boards_mapping() {
+    let settings: Settings = serde_json::from_value(json!({
+        "source_connectors": [azure_source_json()]
+    }))
+    .unwrap();
+    let source = &settings.source_connectors[0];
+    assert!(source.allows_actor("pr_review"));
+    for trigger in ["new_issue", "release", "pr_approved"] {
+        assert!(!source.allows_actor(trigger));
+    }
+    let mut raw = azure_source_json();
+    raw["azure_devops"]["boards"] = raw["azure_devops"]["repositories"].clone();
+    let settings: Settings = serde_json::from_value(json!({"source_connectors":[raw]})).unwrap();
+    assert!(settings.source_connectors[0].allows_actor("new_issue"));
+}

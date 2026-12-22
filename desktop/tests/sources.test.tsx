@@ -1,4 +1,4 @@
-import { newGitHubIssuesSource } from "../src/context/factory/domain/source-connectors";
+import { newGitHubIssuesSource, newAzureDevOpsSource, sourceSupportsTrigger } from "../src/context/factory/domain/source-connectors";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { SourcesPage } from "../src/context/factory/infrastructure/presentations/sources";
@@ -8,7 +8,8 @@ afterEach(cleanup);
 function add() {
   fireEvent.click(screen.getByRole("button", {name:"Add connector"}));
   const picker = within(screen.getByRole("dialog", {name:"Choose a connector"}));
-  expect(picker.getAllByRole("button")).toHaveLength(2);
+  expect(picker.getAllByRole("button")).toHaveLength(3);
+  expect(picker.getByRole("button", {name:"Azure DevOps"})).toBeTruthy();
   expect(picker.getByRole("button", {name:"GitHub Issues"}).querySelector("svg")).toBeTruthy();
   fireEvent.click(picker.getByRole("button", {name:"GitHub Issues"}));
 }
@@ -246,4 +247,53 @@ it.each([
   expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toContain(message);
   expect(prefixInput(label).getAttribute("aria-invalid")).toBe("true");
   expect(document.activeElement).toBe(prefixInput(label));
+});
+
+it("adds and edits an Azure DevOps source without reusing a credential for another organization", async () => {
+  const onSave=vi.fn(async (_settings:Settings)=>{});
+  render(<SourcesPage settings={noticeSettings()} onSave={onSave}/>);
+  fireEvent.click(screen.getByRole("button",{name:"Add connector"}));
+  fireEvent.click(screen.getByRole("button",{name:"Azure DevOps"}));
+  fireEvent.change(screen.getByLabelText("Organization"),{target:{value:" Contoso "}});
+  fireEvent.change(screen.getByLabelText("User ID"),{target:{value:"33333333-3333-4333-8333-333333333333"}});
+  fireEvent.change(screen.getByLabelText("PAT"),{target:{value:"fixture-pat"}});
+  fireEvent.click(screen.getByRole("button",{name:"Add repository"}));
+  fireEvent.change(screen.getByLabelText("Project ID"),{target:{value:"11111111-1111-4111-8111-111111111111"}});
+  fireEvent.change(screen.getByLabelText("Repository ID"),{target:{value:"22222222-2222-4222-8222-222222222222"}});
+  fireEvent.change(screen.getByLabelText("Boards target repository"),{target:{value:"22222222-2222-4222-8222-222222222222"}});
+  apply();save();
+  await screen.findByText("Source settings saved.");
+  const source=onSave.mock.calls[0][0].source_connectors[0];
+  expect(source.type).toBe("azure_devops");
+  expect(source.azure_devops?.organization).toBe("contoso");
+  expect(source.azure_devops?.boards).toEqual(source.azure_devops?.repositories);
+  expect(source.token).toBe("fixture-pat");
+  open("Azure DevOps");
+  expect((screen.getByLabelText("PAT") as HTMLInputElement).value).toBe("");
+  fireEvent.change(screen.getByLabelText("Repository ID"),{target:{value:"00000000-0000-0000-0000-000000000000"}});
+  apply();save();
+  await within(screen.getByRole("dialog")).findByText("Enter valid Azure project and repository IDs.",{exact:false});
+  expect(onSave).toHaveBeenCalledTimes(1);
+  fireEvent.change(screen.getByLabelText("Repository ID"),{target:{value:"22222222-2222-4222-8222-222222222222"}});
+  fireEvent.change(screen.getByLabelText("Organization"),{target:{value:"other"}});
+  apply();save();
+  await within(screen.getByRole("dialog")).findByText("Source connector token is required.",{exact:false});
+  expect(onSave).toHaveBeenCalledTimes(1);
+});
+
+it("preserves the Boards mapping when equivalent UUIDs are edited and saved", async () => {
+  const scope = {project_id:"aaaaaaaa-1111-4111-8111-111111111111",repository_id:"bbbbbbbb-2222-4222-8222-222222222222"};
+  const source = {...newAzureDevOpsSource("azure"),account:"33333333-3333-4333-8333-333333333333",has_token:true,
+    azure_devops:{organization:"contoso",repositories:[scope],boards:[scope]}};
+  const onSave = vi.fn(async (_settings: Settings) => {});
+  render(<SourcesPage settings={{...noticeSettings(),source_connectors:[source]}} onSave={onSave}/>);
+  open("Azure DevOps");
+  fireEvent.change(screen.getByLabelText("Project ID"), {target:{value:` ${scope.project_id.toUpperCase()} `}});
+  fireEvent.change(screen.getByLabelText("Repository ID"), {target:{value:` ${scope.repository_id.toUpperCase()} `}});
+  expect((screen.getByLabelText("Boards target repository") as HTMLSelectElement).value).toBe(scope.repository_id);
+  apply(); save();
+  await screen.findByText("Source settings saved.");
+  const saved = onSave.mock.calls[0][0].source_connectors[0];
+  expect(saved.azure_devops?.boards).toEqual([scope]);
+  expect(sourceSupportsTrigger(saved,"new_issue")).toBe(true);
 });

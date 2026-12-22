@@ -20,10 +20,10 @@ export function TokenAgentFields({ node, sources, commands, bindings = {}, onCha
   }
 
   return (
-    <section className="token-agent-fields" aria-label="GitHub token overrides">
-      <h3>GitHub token overrides</h3>
+    <section className="token-agent-fields" aria-label="Source token overrides">
+      <h3>Source token overrides</h3>
       <p>Optional for this step. Each token uses the step defaults unless you choose an agent below.</p>
-      {!sources.length && <p>Add a GitHub Issues connector in Sources to choose a different configuration for this step.</p>}
+      {!sources.length && <p>Add a source connector in Sources to choose a different configuration for this step.</p>}
       {sources.map((source) => {
         const config = Object.hasOwn(overrides, source.id) ? overrides[source.id] : undefined;
         return (
@@ -48,7 +48,7 @@ export function TokenAgentFields({ node, sources, commands, bindings = {}, onCha
       {unavailable.map((id) => (
         <fieldset key={id}>
           <legend>Unavailable source: {id}</legend>
-          <p>This override is inactive because its GitHub token source was removed.</p>
+          <p>This override is inactive because its token source was removed.</p>
           <button type="button" className="text-button" onClick={() => update(id)} aria-label={`Remove override for ${id}`}>Remove override</button>
         </fieldset>
       ))}

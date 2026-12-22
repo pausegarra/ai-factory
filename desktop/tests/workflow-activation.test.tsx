@@ -25,7 +25,7 @@ it("edits account preferences while globally disabled without mutating input", (
   expect(value.profile_activation).toBeUndefined();
   expect(screen.getByText(/No token saved/)).toBeTruthy();
   expect(screen.getByText(/Queued and running tasks continue/)).toBeTruthy();
-  expect(screen.getByText(/Events no longer observable on GitHub are not replayed/)).toBeTruthy();
+  expect(screen.getByText(/Events no longer observable at the source are not replayed/)).toBeTruthy();
 });
 it("keeps global control and Settings help without accounts and removes orphan preferences", () => {
   const value = { ...flow(), profile_activation: { removed: false } };
@@ -33,7 +33,7 @@ it("keeps global control and Settings help without accounts and removes orphan p
   render(<WorkflowActivationFields flow={value} sources={[]} onChange={change} />);
   fireEvent.click(screen.getByRole("checkbox", { name: "Enable workflow globally for new_issue" }));
   expect(change).toHaveBeenCalledWith({ ...value, enabled: true });
-  expect(screen.getByText(/Add a GitHub Issues connector in Sources/)).toBeTruthy();
+  expect(screen.getByText(/Add a source connector in Sources/)).toBeTruthy();
   expect(screen.getByRole("group", { name: "Unavailable activation source: removed" })).toBeTruthy();
   expect(screen.getByText(/no effect while this source is unavailable/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Remove activation preference for removed" }));
@@ -75,4 +75,24 @@ it("distinguishes same-label same-account sources by ID without changing the oth
  render(<WorkflowActivationFields flow={flow()} sources={sources} onChange={change}/>);
  fireEvent.click(screen.getByRole("checkbox",{name:"Enable new_issue for Work (@alice) (b)"}));
  expect(change).toHaveBeenCalledExactlyOnceWith({...flow(),profile_activation:{b:false}});
+});
+
+it("offers Azure activation only for supported workflows", () => {
+  const scope = { project_id: "11111111-1111-4111-8111-111111111111", repository_id: "22222222-2222-4222-8222-222222222222" };
+  const azure: SourceConnector = {
+    ...profiles[0], id: "azure", label: "Azure", type: "azure_devops",
+    account: "33333333-3333-4333-8333-333333333333",
+    azure_devops: { organization: "contoso", repositories: [scope], boards: [] }
+  };
+  const change = vi.fn();
+  const view = render(<WorkflowActivationFields flow={flow()} sources={[azure]} onChange={change} />);
+  expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+  expect(screen.getByText(/Events no longer observable at the source are not replayed/)).toBeTruthy();
+  view.rerender(<WorkflowActivationFields flow={{...flow(), id: "pr_review"}} sources={[azure]} onChange={change} />);
+  fireEvent.click(screen.getByRole("checkbox", { name: /Enable pr_review for Azure/ }));
+  expect(change).toHaveBeenLastCalledWith({...flow(), id:"pr_review", profile_activation:{azure:false}});
+  view.rerender(<WorkflowActivationFields flow={flow()} sources={[{...azure, azure_devops:{...azure.azure_devops!, boards:[scope]}}]} onChange={change} />);
+  expect(screen.getByRole("checkbox",{name:/Enable new_issue for Azure/})).toBeTruthy();
+  view.rerender(<WorkflowActivationFields flow={{...flow(), id:"pr_approved"}} sources={[azure]} onChange={change} />);
+  expect(screen.getAllByRole("checkbox")).toHaveLength(1);
 });

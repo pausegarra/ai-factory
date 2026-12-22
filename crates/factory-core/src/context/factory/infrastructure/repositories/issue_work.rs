@@ -43,7 +43,7 @@ impl Store {
     }
 
     pub(crate) fn issue_scope(&self, event: &TriggerEvent) -> Result<Option<IssueScope>> {
-        if event.trigger_id != "new_issue" {
+        if event.trigger_id != "new_issue" || event.azure_devops.is_some() {
             return Ok(None);
         }
         let raw: Option<String> = self
@@ -276,7 +276,7 @@ pub(super) fn purge_unowned(tx: &Transaction<'_>, event_id: &str) -> Result<()> 
 }
 
 pub(super) fn summary(db: &Connection, event: &TriggerEvent) -> Result<Option<IssueWorkSummary>> {
-    if event.trigger_id != "new_issue" {
+    if event.trigger_id != "new_issue" || event.azure_devops.is_some() {
         return Ok(None);
     }
     let row: Option<(String, Option<String>, bool)> = db

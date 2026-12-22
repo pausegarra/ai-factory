@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Plugs } from "@phosphor-icons/react";
 import type { SourceConnector, Settings } from "../../domain/types";
-import { cleanSourceConnectors, newGitHubIssuesSource, normalizePullRequestAuthors, validateSourceConnectors } from "../../domain/source-connectors";
+import { cleanSourceConnectors, newGitHubIssuesSource, newAzureDevOpsSource, sameSourceCredential, normalizeAzureSource, normalizePullRequestAuthors, validateSourceConnectors } from "../../domain/source-connectors";
 import { Empty, Notice } from "./ui";
 import { ConfiguredConnectorPicker } from "./connector-picker";
 import { SourceConnectorDialog } from "./source-connector-dialog";
@@ -15,7 +15,7 @@ type ConnectorEditSession = {
 
 // Refresh public credential presence without touching pending replacement secrets.
 function refreshCredentialHints(items: SourceConnector[], incoming: SourceConnector[]): SourceConnector[] {
-  return items.map(c => ({...c, has_token:incoming.some(saved => saved.id === c.id && saved.account.toLowerCase() === c.account.toLowerCase() && saved.has_token)}));
+  return items.map(c => ({...c, has_token:incoming.some(saved => sameSourceCredential(saved, c) && saved.has_token)}));
 }
 
 export function SourcesPage({ settings, onSave, onDirtyChange, onBusyChange }: {
@@ -76,10 +76,10 @@ export function SourcesPage({ settings, onSave, onDirtyChange, onBusyChange }: {
     focusRow.current = c.id;
     setSession({mode: "existing", original: structuredClone(c), value: structuredClone(c)});
   }
-  function add() {
+  function add(kind: SourceConnector["type"]) {
     if (inFlight.current || session) return;
     const id = crypto.randomUUID();
-    const c = newGitHubIssuesSource(id);
+    const c = kind === "azure_devops" ? newAzureDevOpsSource(id) : newGitHubIssuesSource(id);
     focusRow.current = null;
     setSession({mode: "new", original: structuredClone(c), value: structuredClone(c)});
   }
@@ -116,14 +116,14 @@ export function SourcesPage({ settings, onSave, onDirtyChange, onBusyChange }: {
   async function save() {
     if (inFlight.current || session) return;
     const connectors = structuredClone(draft).map(c => {
-      c.has_token = baseline.some(saved => saved.id === c.id && saved.account.toLowerCase() === c.account.trim().toLowerCase() && saved.has_token);
+      c.has_token = baseline.some(saved => sameSourceCredential(saved, c) && saved.has_token);
       c.label = c.label.trim(); c.account = c.account.trim().toLowerCase();
       if (typeof c.issue_title_prefix === "string") c.issue_title_prefix = c.issue_title_prefix.trim();
       if (typeof c.release_issue_title_prefix === "string") c.release_issue_title_prefix = c.release_issue_title_prefix.trim();
       for (const field of ["owners", "authors", "reviewers"] as const) c[field] = [...new Set(c[field].map(v => v.trim().toLowerCase()))];
       c.pull_request_authors = normalizePullRequestAuthors(c.pull_request_authors ?? []);
       const token = c.token?.trim(); if (token) c.token=token; else delete c.token;
-      return c;
+      return normalizeAzureSource(c);
     });
     setAttempted(true); setSaved(false);
     const errors = validateSourceConnectors(connectors);
@@ -151,12 +151,12 @@ export function SourcesPage({ settings, onSave, onDirtyChange, onBusyChange }: {
   return <><section inert={!!session} className="notifications-page" aria-labelledby="sources-title">
     <div className="page-title">
       <div><h1 id="sources-title">Sources</h1><p>Configure where Factory discovers work.</p></div>
-      <ConfiguredConnectorPicker disabled={busy || !!session} buttonRef={addButton} onSelect={add} options={[{kind:"github_issues",label:"GitHub Issues",icon:<SourceConnectorIcon />}]} />
+      <ConfiguredConnectorPicker disabled={busy || !!session} buttonRef={addButton} onSelect={add} options={[{kind:"github_issues",label:"GitHub Issues",icon:<SourceConnectorIcon />},{kind:"azure_devops",label:"Azure DevOps",icon:<SourceConnectorIcon kind="azure_devops" />}]} />
     </div>
     <div className="notifications-content">
       {error && <Notice>{error}</Notice>}
       {saved && <Notice tone="success">Source settings saved.</Notice>}
-      {!draft.length ? <Empty icon={<Plugs size={28} />} title="No source connectors" description="Add a GitHub Issues connector to discover work." /> :
+      {!draft.length ? <Empty icon={<Plugs size={28} />} title="No source connectors" description="Add a GitHub Issues or Azure DevOps connector to discover work." /> :
         <ul className="notifications-connector-list" aria-label="Source connectors">
           {draft.map(c => <li key={c.id}>
             <button type="button" className="notifications-connector-row"
@@ -164,7 +164,7 @@ export function SourcesPage({ settings, onSave, onDirtyChange, onBusyChange }: {
               disabled={busy || !!session} aria-label={`Edit connector ${c.label || "Connector"}`}
               aria-haspopup="dialog" aria-expanded={session?.value.id === c.id}
               aria-controls={session?.value.id === c.id ? dialogId : undefined} onClick={() => openExisting(c)}>
-              <SourceConnectorIcon /><span>{c.label || "Connector"}</span>
+              <SourceConnectorIcon kind={c.type} /><span>{c.label || "Connector"}</span>
             </button>
           </li>)}
         </ul>}

@@ -315,6 +315,59 @@ impl Settings {
             .filter(|id| safe_id(id))
             .and_then(|id| self.source_by_id(id))
             .ok_or_else(|| anyhow::anyhow!("Source connector unavailable"))?;
+        if source.kind == crate::SourceKind::AzureDevOps {
+            let identity = event
+                .azure_devops
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("Azure event identity is required"))?;
+            let config = source
+                .azure_devops
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("Azure scope is required"))?;
+            ensure!(
+                identity.organization == config.organization
+                    && identity.actor_id == source.account
+                    && event.actor == source.account
+                    && event.repository == identity.repository_key()
+                    && event.number > 0
+                    && event.number <= i32::MAX as u64
+                    && event.url == identity.web_url(event.number, &event.trigger_id)?
+                    && source.supports_trigger(&event.trigger_id),
+                "Source connector does not authorize this Azure event"
+            );
+            match event.trigger_id.as_str() {
+                "pr_review" => ensure!(
+                    config.repositories.contains(&identity.scope())
+                        && event.head_sha.len() == 40
+                        && event.head_sha.bytes().all(|b| b.is_ascii_hexdigit())
+                        && event.event_id
+                            == identity.review_event_id(event.number, &event.head_sha),
+                    "Invalid Azure review event"
+                ),
+                "new_issue" => {
+                    let item = &event.payload["work_item"];
+                    ensure!(
+                        config.boards.contains(&identity.scope())
+                            && event.head_sha.is_empty()
+                            && event.event_id == identity.work_item_event_id(event.number)
+                            && source.matches_issue_title(&event.title, "new_issue")
+                            && item["id"].as_u64() == Some(event.number)
+                            && item["title"].as_str() == Some(&event.title)
+                            && item["description"].as_str() == Some(&event.body)
+                            && item["creator_id"].as_str() == Some(&identity.actor_id)
+                            && item["project_id"].as_str() == Some(&identity.project_id)
+                            && matches!(item["category"].as_str(), Some("Proposed" | "InProgress")),
+                        "Invalid Azure work item event"
+                    );
+                }
+                _ => bail!("Unsupported Azure trigger"),
+            }
+            return Ok(source);
+        }
+        ensure!(
+            event.azure_devops.is_none() && !event.repository.starts_with("azure.devops."),
+            "Invalid GitHub event provider"
+        );
         ensure!(
             valid_repository(&event.repository)
                 && event.number > 0
@@ -415,7 +468,10 @@ impl Flow {
         if !self.enabled {
             return ActivationState::DisabledGlobally;
         }
-        if !sources.iter().any(|s| s.id == source_id) {
+        if !sources
+            .iter()
+            .any(|s| s.id == source_id && s.supports_trigger(&self.id))
+        {
             return ActivationState::UnavailableSource;
         }
         if self
@@ -543,6 +599,8 @@ pub struct TriggerEvent {
     pub actor: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_token_profile_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub azure_devops: Option<crate::AzureSourceIdentity>,
     pub url: String,
     #[serde(default)]
     pub head_sha: String,
@@ -567,6 +625,7 @@ impl TriggerEvent {
             body: body.into(),
             actor: actor.into(),
             origin_token_profile_id: None,
+            azure_devops: None,
             url: format!("https://github.com/{repo}/issues/{number}"),
             head_sha: String::new(),
             payload: json!({}),
@@ -584,6 +643,8 @@ pub struct Run {
     pub actor: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_token_profile_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub azure_devops: Option<crate::AzureSourceIdentity>,
     pub url: String,
     pub status: String,
     pub current_step: Option<String>,
@@ -593,6 +654,25 @@ pub struct Run {
     pub error: Option<String>,
     pub attempt: u32,
     pub workspace: Option<String>,
+}
+impl Run {
+    /// Resolve a historical Azure resource without consulting current source settings.
+    pub fn azure_resource_url(&self) -> Result<&str> {
+        let identity = self
+            .azure_devops
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Missing Azure run identity"))?;
+        ensure!(
+            crate::azure_organization(&identity.organization)? == identity.organization
+                && self.repository == identity.repository_key()
+                && self.actor == identity.actor_id
+                && self.number > 0
+                && self.number <= i32::MAX as u64
+                && self.url == identity.web_url(self.number, &self.trigger_id)?,
+            "Invalid Azure run resource URL"
+        );
+        Ok(&self.url)
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NodeRun {
@@ -614,6 +694,10 @@ pub struct RunDetail {
     pub nodes: Vec<NodeRun>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue_work: Option<IssueWorkSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub azure_review_snapshot: Option<crate::AzureReviewSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub azure_published_pr: Option<crate::AzurePublishedPr>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IssueWorkSummary {

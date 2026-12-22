@@ -7,10 +7,24 @@ pub(super) fn allowed(event: &TriggerEvent, node: &FlowNode) -> bool {
 }
 
 pub(super) fn instructions(event: &TriggerEvent, node: &FlowNode) -> &'static str {
+    if event.azure_devops.is_some() && event.trigger_id == "new_issue" {
+        return "Azure Boards: Factory uses the configured repository and Work Item. Commit changes locally and return data.publish={title,body} for a native linked PR. For authorized comments return data.comment. Never use Azure CLI, REST, GitHub CLI, or push or fetch remotely. Factory verifies the native Work Item link and resolves the target from the configured repository default branch. Closes #<issue number> is optional. This Azure Boards publication contract overrides conflicting GitHub-specific publication instructions in the task prompt. Factory leaves the Work Item state and PR merge to Azure users.";
+    }
+    if event.azure_devops.is_some() {
+        return "Azure DevOps: Factory authenticates and publishes provider actions. Never use Azure CLI, REST, GitHub CLI, or push or fetch remotely. For PR reviews return data.review={event,body} with APPROVE, REQUEST_CHANGES or COMMENT. The result is a native thread on the checked snapshot; Azure reviewer votes remain manual.";
+    }
     if allowed(event, node) {
         "Release publication authorization: this write-capable release/publish_app node may use gh, read remote Git refs, create and push the repository's existing-version release tag, create a GitHub Release when required by its configured distribution procedure, and trigger and monitor its deployment pipeline. This authorization overrides older node prompts that prohibit these publication operations. Use only the supplied actor credentials and event repository; GH_TOKEN authenticates gh and the temporary Git credential helper. Never print credentials or persist them in files, command arguments, Git remotes or Git config. Never force-push, overwrite or delete a tag, push branches, merge PRs, create source/version commits or change versions. Verify the publication commit and tag against project conventions; reuse a matching remote tag and existing deployment rather than publishing twice. A tag pointing elsewhere blocks publication. Inspect GitHub Actions secrets metadata and pipeline evidence when the configured procedure runs on GitHub Actions; missing local Docker/Kubernetes credentials do not establish missing GitHub Actions secrets. Verify required runs and distribution evidence before success. Return data.distribution_result.published=true only after verified publication. Factory closes the source Release issue as completed after every workflow step succeeds; do not close it through gh or other direct operations. A closure failure is reported separately while preserving publication evidence. Do not use reserved Factory action keys for these direct publication operations; report distribution_result and verification instead."
     } else {
         "Never use gh CLI. GitHub mutations are handled by Factory using actor token, return actions in data: publish={title,body}, update_pr={}, merge={method}, review={event,body}, comment=string, bump_version={version,bump,reason}. Never create tags or GitHub releases. Never push or fetch remotely."
+    }
+}
+
+pub(super) fn new_pr_instructions(event: &TriggerEvent) -> &'static str {
+    if event.azure_devops.is_some() && event.trigger_id == "new_issue" {
+        "For new Azure Boards PR publication, return data.publish={title,body}. Factory resolves the target from the configured Azure repository's current default branch, verifies the native Work Item link and reuses an existing matching PR. Closes #<issue number> is optional."
+    } else {
+        "For new PR publication, return data.publish={title,body}. Factory resolves the target from the repository's current default branch through GitHub; do not guess main or master. Legacy data.publish.base values do not override this target. An existing matching PR is reused without retargeting it."
     }
 }
 

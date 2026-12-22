@@ -39,12 +39,15 @@ export function validWebhookUrl(raw: string): boolean {
   } catch { return false; }
 }
 function validateFilters(c: TelegramNotificationConnector | GoogleChatNotificationConnector, sources: SourceConnector[], prefix: string, errors: string[]): void {
-  if (new Set(c.config.triggers).size !== c.config.triggers.length || c.config.triggers.some(t => !Object.prototype.hasOwnProperty.call(TRIGGERS, t))) errors.push(prefix + "Invalid GitHub triggers.");
-  if (new Set(c.config.token_profile_ids).size !== c.config.token_profile_ids.length || c.config.token_profile_ids.some(id => !/^[a-zA-Z0-9_.-]{1,128}$/.test(id) || id === "." || id === "..")) errors.push(prefix + "Invalid GitHub sources.");
+  const githubOnly = sources.length > 0 && sources.every(source => source.type === "github_issues");
+  const triggerLabel = githubOnly ? "GitHub triggers" : "workflow triggers";
+  const sourceLabel = githubOnly ? "GitHub sources" : "source connectors";
+  if (new Set(c.config.triggers).size !== c.config.triggers.length || c.config.triggers.some(t => !Object.prototype.hasOwnProperty.call(TRIGGERS, t))) errors.push(prefix + `Invalid ${triggerLabel}.`);
+  if (new Set(c.config.token_profile_ids).size !== c.config.token_profile_ids.length || c.config.token_profile_ids.some(id => !/^[a-zA-Z0-9_.-]{1,128}$/.test(id) || id === "." || id === "..")) errors.push(prefix + `Invalid ${sourceLabel}.`);
   if (c.enabled) {
     if (!c.events.length) errors.push(prefix + "Select at least one run event.");
-    if (!c.config.triggers.length) errors.push(prefix + "Select at least one GitHub trigger.");
-    if (!c.config.token_profile_ids.length || c.config.token_profile_ids.some(id => !sources.some(p => p.id === id))) errors.push(prefix + "Select available GitHub sources.");
+    if (!c.config.triggers.length) errors.push(prefix + `Select at least one ${githubOnly ? "GitHub" : "workflow"} trigger.`);
+    if (!c.config.token_profile_ids.length || c.config.token_profile_ids.some(id => !sources.some(p => p.id === id))) errors.push(prefix + `Select available ${sourceLabel}.`);
   }
 }
 export function validateNotificationConnectors(connectors: NotificationConnector[], sources: SourceConnector[] = []): string[] {

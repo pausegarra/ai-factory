@@ -1,3 +1,4 @@
+use super::azure_devops::{azure_uuid, AzureDevOpsConfig};
 use super::models::{
     issue_title_matches_trigger, normalize_issue_title_prefix,
     normalize_release_issue_title_prefix, safe_id, valid_login, DEFAULT_ISSUE_TITLE_PREFIX,
@@ -11,6 +12,8 @@ use serde::{Deserialize, Serialize};
 pub enum SourceKind {
     #[default]
     GithubIssues,
+    #[serde(rename = "azure_devops")]
+    AzureDevOps,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -20,6 +23,8 @@ pub struct SourceConnector {
     #[serde(rename = "type")]
     pub kind: SourceKind,
     pub account: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub azure_devops: Option<AzureDevOpsConfig>,
     #[serde(default = "default_issue_title_prefix")]
     pub issue_title_prefix: String,
     #[serde(default = "default_release_issue_title_prefix")]
@@ -55,6 +60,7 @@ impl Default for SourceConnector {
             label: String::new(),
             kind: SourceKind::default(),
             account: String::new(),
+            azure_devops: None,
             issue_title_prefix: default_issue_title_prefix(),
             release_issue_title_prefix: default_release_issue_title_prefix(),
             owners: vec![],
@@ -82,16 +88,56 @@ impl SourceConnector {
         self.issue_title_prefix = normalize_issue_title_prefix(&self.issue_title_prefix)?;
         self.release_issue_title_prefix =
             normalize_release_issue_title_prefix(&self.release_issue_title_prefix)?;
+        if self.kind == SourceKind::AzureDevOps {
+            self.account = azure_uuid(&self.account)?;
+            self.azure_devops
+                .as_mut()
+                .ok_or_else(|| anyhow::anyhow!("Azure DevOps configuration is required"))?
+                .normalize()?;
+        }
         Ok(())
     }
 
+    pub fn supports_trigger(&self, trigger: &str) -> bool {
+        match self.kind {
+            SourceKind::GithubIssues => super::models::TRIGGER_IDS.contains(&trigger),
+            SourceKind::AzureDevOps => match trigger {
+                "pr_review" => self.azure_devops.is_some(),
+                "new_issue" => self
+                    .azure_devops
+                    .as_ref()
+                    .is_some_and(|config| !config.boards.is_empty()),
+                _ => false,
+            },
+        }
+    }
+
+    pub fn credential_binding(&self) -> String {
+        match self.kind {
+            SourceKind::GithubIssues => self.account.to_ascii_lowercase(),
+            SourceKind::AzureDevOps => format!(
+                "azure_devops:{}:{}",
+                self.azure_devops
+                    .as_ref()
+                    .map_or("", |config| config.organization.as_str()),
+                self.account
+            )
+            .to_ascii_lowercase(),
+        }
+    }
+
     pub fn allows_owner(&self, owner: &str) -> bool {
-        self.owners
-            .iter()
-            .any(|value| value.eq_ignore_ascii_case(owner))
+        self.kind == SourceKind::GithubIssues
+            && self
+                .owners
+                .iter()
+                .any(|value| value.eq_ignore_ascii_case(owner))
     }
 
     pub fn allows_actor(&self, trigger: &str) -> bool {
+        if self.kind == SourceKind::AzureDevOps {
+            return self.supports_trigger(trigger) && azure_uuid(&self.account).is_ok();
+        }
         let actors = match trigger {
             "new_issue" | "pr_approved" | "release" => &self.authors,
             "pr_review" => &self.reviewers,
@@ -121,6 +167,27 @@ impl SourceConnector {
         ensure!(
             !self.label.trim().is_empty(),
             "Source connector name is required"
+        );
+        if self.kind == SourceKind::AzureDevOps {
+            azure_uuid(&self.account)?;
+            let mut config = self
+                .azure_devops
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("Azure DevOps configuration is required"))?;
+            config.normalize()?;
+            ensure!(
+                self.owners.is_empty()
+                    && self.authors.is_empty()
+                    && self.reviewers.is_empty()
+                    && self.pull_request_authors.is_empty()
+                    && !self.review_all_open_pull_requests,
+                "GitHub scope fields are unavailable for Azure DevOps"
+            );
+            return Ok(());
+        }
+        ensure!(
+            self.azure_devops.is_none(),
+            "Azure DevOps configuration is unavailable for GitHub"
         );
         ensure!(valid_login(&self.account), "Invalid GitHub account");
         for value in self

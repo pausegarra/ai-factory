@@ -1,5 +1,6 @@
 use super::store::Store;
 use crate::context::factory::domain::entities::pull_request_review::PullRequestReviewState;
+use crate::context::factory::domain::entities::run_transition::RunTransition;
 use crate::*;
 use anyhow::{ensure, Context};
 use rusqlite::{params, OptionalExtension, Transaction};
@@ -174,6 +175,17 @@ impl Store {
     }
 
     pub(crate) fn admit_event(&self, event: &TriggerEvent) -> Result<Option<String>> {
+        if let Some(identity) = &event.azure_devops {
+            let settings = self.public_settings()?;
+            let source = settings.source_for_event(event)?;
+            let Some(stamp) =
+                self.azure_scan_stamp(&source.id, &identity.scope(), &event.trigger_id)?
+            else {
+                return Ok(None);
+            };
+            let (ids, _) = self.admit_azure_scan(&stamp, std::slice::from_ref(event), &[])?;
+            return Ok(ids.into_iter().next());
+        }
         self.with_admission(|tx, settings| {
             if !origin_is_current(settings, event) {
                 return Ok(None);
@@ -247,7 +259,10 @@ impl Store {
                 .optional()?
                 .context("Run not found")?;
             let run: Run = serde_json::from_str(&raw_run)?;
-            let event: TriggerEvent = serde_json::from_str(&raw_event)?;
+            let mut event: TriggerEvent = serde_json::from_str(&raw_event)?;
+            if event.azure_devops.is_some() {
+                event.head_sha.make_ascii_lowercase();
+            }
             ensure!(
                 !["running", "queued"].contains(&run.status.as_str()),
                 "Cannot retry active run"
@@ -261,6 +276,9 @@ impl Store {
                 "Cannot retry event with another active attempt"
             );
             settings.source_for_event(&event)?;
+            if event.azure_devops.is_some() && event.trigger_id=="pr_review" {
+                ensure!(!tx.query_row("SELECT EXISTS(SELECT 1 FROM runs WHERE json_extract(json,'$.trigger_id')='pr_review' AND json_extract(json,'$.repository')=?1 AND json_extract(json,'$.number')=?2 AND json_extract(json,'$.actor')=?3 AND json_extract(json,'$.status') IN ('queued','running'))",params![event.repository,event.number as i64,event.actor],|row|row.get::<_,bool>(0))?,"Another Azure PR head is already active");
+            }
             let flow = settings.flows.iter().find(|f| f.id == event.trigger_id).context("Flow missing")?;
             let reason = match flow.activation_for_source(event.origin_token_profile_id.as_deref().unwrap_or(""), &settings.source_connectors) {
                 ActivationState::Enabled => None,
@@ -275,7 +293,9 @@ impl Store {
                 .attempt
                 .checked_add(1)
                 .context("Run attempt limit reached")?;
-            let staged_flow = if event.trigger_id == "new_issue" {
+            let staged_flow = if event.azure_devops.is_some() && event.trigger_id == "new_issue" {
+                super::azure_issue_publication::read(tx,&event)?.and_then(|stage|stage.flow)
+            } else if event.trigger_id == "new_issue" {
                 super::issue_work::issue_publication(tx, &event.event_id)?.and_then(|publication| publication.flow)
             } else {
                 None
@@ -286,6 +306,156 @@ impl Store {
             };
             Self::insert_in_tx(tx, &event, &flow, attempt, false, None)?
                 .context("Retry was not inserted")
+        })
+    }
+}
+
+impl Store {
+    fn sanitize_azure_event(&self, candidate: &TriggerEvent) -> Result<TriggerEvent> {
+        let mut event = candidate.clone();
+        let identity = event
+            .azure_devops
+            .as_ref()
+            .context("Missing Azure identity")?;
+        let values = [
+            identity.organization.as_str(),
+            &identity.project_id,
+            &identity.repository_id,
+            &identity.project_name,
+            &identity.repository_name,
+            &identity.actor_id,
+            &event.event_id,
+            &event.trigger_id,
+            &event.repository,
+            &event.actor,
+            &event.head_sha,
+            &event.url,
+            event.origin_token_profile_id.as_deref().unwrap_or_default(),
+        ];
+        ensure!(
+            values
+                .iter()
+                .all(|value| self.redact_cached(value) == *value),
+            "Azure event identity contains a configured credential"
+        );
+        fn sanitize_value(store: &Store, value: &mut serde_json::Value) -> Result<()> {
+            match value {
+                serde_json::Value::String(text) => *text = store.redact_cached(text),
+                serde_json::Value::Array(values) => {
+                    for value in values {
+                        sanitize_value(store, value)?;
+                    }
+                }
+                serde_json::Value::Object(fields) => {
+                    for (key, value) in fields {
+                        ensure!(
+                            store.redact_cached(key) == *key,
+                            "Azure event field contains a configured credential"
+                        );
+                        sanitize_value(store, value)?;
+                    }
+                }
+                _ => {}
+            }
+            Ok(())
+        }
+        event.head_sha.make_ascii_lowercase();
+        event.title = self.redact_cached(&event.title);
+        event.body = self.redact_cached(&event.body);
+        sanitize_value(self, &mut event.payload)?;
+        Ok(event)
+    }
+
+    pub(crate) fn admit_azure_scan(
+        &self,
+        stamp: &AzureScanStamp,
+        candidates: &[TriggerEvent],
+        obsolete: &[Run],
+    ) -> Result<(Vec<String>, Vec<RunTransition>)> {
+        if !candidates.is_empty() {
+            self.load_azure_admission_secret(stamp)?;
+        }
+        self.with_admission(|tx, settings| {
+            if Self::azure_scan_stamp_in(
+                tx,
+                settings,
+                &stamp.source_id,
+                &stamp.scope,
+                &stamp.trigger,
+            )?
+            .as_ref()
+                != Some(stamp)
+            {
+                return Ok((Vec::new(), Vec::new()));
+            }
+            let template = settings
+                .flows
+                .iter()
+                .find(|f| f.id == stamp.trigger)
+                .context("Unknown Azure trigger")?;
+            let flow = settings.flow_for_source(template, &stamp.source_id)?;
+            let mut sanitized = Vec::with_capacity(candidates.len());
+            for candidate in candidates {
+                ensure!(
+                    candidate.trigger_id == stamp.trigger
+                        && candidate.origin_token_profile_id.as_deref() == Some(&stamp.source_id)
+                        && candidate
+                            .azure_devops
+                            .as_ref()
+                            .is_some_and(|identity| identity.scope() == stamp.scope)
+                        && origin_is_current(settings, candidate),
+                    "Invalid Azure candidate identity"
+                );
+                let candidate = self.sanitize_azure_event(candidate)?;
+                ensure!(origin_is_current(settings, &candidate), "Invalid sanitized Azure candidate");
+                sanitized.push(candidate);
+            }
+            let mut cancelled = Vec::new();
+            for expected in obsolete {
+                let raw: Option<String> = tx.query_row(
+                    "SELECT json FROM runs WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM run_deletions WHERE run_id=runs.id)",
+                    [&expected.id], |row| row.get(0),
+                ).optional()?;
+                let Some(raw) = raw else { continue };
+                let mut run: Run = serde_json::from_str(&raw)?;
+                if run.attempt != expected.attempt || run.event_id != expected.event_id
+                    || !matches!(run.status.as_str(), "queued" | "running") {
+                    continue;
+                }
+                ensure!(run.trigger_id == "pr_review" && stamp.trigger == "pr_review"
+                    && run.origin_token_profile_id.as_deref() == Some(&stamp.source_id)
+                    && run.azure_devops.as_ref().is_some_and(|identity| identity.scope() == stamp.scope),
+                    "Invalid obsolete Azure run");
+                let previous_status = std::mem::replace(&mut run.status, "cancelled".into());
+                run.error = Some("Azure PR review request or head changed".into());
+                run.finished_at = Some(now());
+                run.current_step = None;
+                tx.execute("UPDATE runs SET json=?1 WHERE id=?2", params![serde_json::to_string(&run)?, run.id])?;
+                tx.execute("UPDATE nodes SET json=json_set(json,'$.status','cancelled','$.finished_at',?2) WHERE run_id=?1 AND json_extract(json,'$.status') IN ('pending','running')", params![run.id, run.finished_at])?;
+                cancelled.push(RunTransition { previous_status, run });
+            }
+            let mut ids = Vec::new();
+            for candidate in sanitized {
+                let consumed = format!("azure-consumed:{}", candidate.event_id);
+                if tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM observations WHERE key=?1)",
+                    [&consumed],
+                    |row| row.get::<_, bool>(0),
+                )? {
+                    continue;
+                }
+                if candidate.trigger_id == "pr_review" && tx.query_row("SELECT EXISTS(SELECT 1 FROM runs WHERE json_extract(json,'$.trigger_id')='pr_review' AND json_extract(json,'$.repository')=?1 AND json_extract(json,'$.number')=?2 AND json_extract(json,'$.actor')=?3 AND json_extract(json,'$.status') IN ('queued','running'))", params![candidate.repository,candidate.number as i64,candidate.actor], |row|row.get::<_,bool>(0))? {
+                    continue;
+                }
+                if let Some(id) = Self::insert_in_tx(tx, &candidate, &flow, 1, true, None)? {
+                    ids.push(id);
+                }
+                tx.execute(
+                    "INSERT OR IGNORE INTO observations VALUES(?1,'true')",
+                    [&consumed],
+                )?;
+            }
+            Ok((ids, cancelled))
         })
     }
 }
@@ -358,6 +528,42 @@ mod tests {
                 .unwrap(),
         )
     }
+    #[test]
+    fn azure_store_direct_admission_sanitizes_and_consumes() {
+        let (_dir, store, _) = setup();
+        let actor = "33333333-3333-4333-8333-333333333333";
+        let project = "11111111-1111-4111-8111-111111111111";
+        let repo = "22222222-2222-4222-8222-222222222222";
+        let settings: Settings = serde_json::from_value(json!({"source_connectors":[{"id":"a","label":"A","type":"azure_devops","account":actor,"token":"fixture-pat","azure_devops":{"organization":"contoso","repositories":[{"project_id":project,"repository_id":repo}]}}]})).unwrap();
+        store.save_settings(&settings).unwrap();
+        let source = &settings.source_connectors[0];
+        let repository = json!({"id":repo,"name":"Repo","project":{"id":project,"name":"Project"}});
+        let pr = json!({"pullRequestId":17,"repository":repository,"status":"active","title":"Review","description":"Body fixture-pat","sourceRefName":"refs/heads/feature","targetRefName":"refs/heads/main","reviewers":[{"id":actor,"vote":0}],"createdBy":{"id":actor}});
+        let event =
+            crate::context::factory::infrastructure::rest_clients::azure_devops::review::candidate(
+                source,
+                &source.azure_devops.as_ref().unwrap().repositories[0],
+                &repository,
+                &pr,
+                &"a".repeat(40),
+            )
+            .unwrap()
+            .unwrap();
+        let id = store.admit_event(&event).unwrap().unwrap();
+        assert_eq!(store.detail(&id).unwrap().event.body, "Body [REDACTED]");
+        assert!(store
+            .observation(&format!("azure-consumed:{}", event.event_id))
+            .unwrap()
+            .is_some());
+        store
+            .db
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM runs WHERE id=?1", [id])
+            .unwrap();
+        assert!(store.admit_event(&event).unwrap().is_none());
+    }
+
     #[test]
     fn suppressed_ok_comments_cannot_approve_a_later_corrected_head() {
         let (_dir, store, _) = setup();

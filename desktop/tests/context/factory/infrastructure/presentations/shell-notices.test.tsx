@@ -66,17 +66,17 @@ it("keeps a failed Sync now message after a successful data read", async () => {
   vi.mocked(factoryApi.poll).mockRejectedValueOnce(new Error("denied"));
   await showApp();
   fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
-  const message = await screen.findByText(/GitHub sync failed\./);
+  const message = await screen.findByText(/Source sync failed\./);
   expect(message.textContent).toContain("denied");
   await resync();
-  expect(screen.getByText(/GitHub sync failed\./).textContent).toContain("denied");
+  expect(screen.getByText(/Source sync failed\./).textContent).toContain("denied");
 });
 
 it("returns focus to main when a service snapshot disables Sync before dismissal", async () => {
   vi.mocked(factoryApi.poll).mockRejectedValueOnce(new Error("denied"));
   await showApp();
   fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
-  const message = await screen.findByText(/GitHub sync failed\./);
+  const message = await screen.findByText(/Source sync failed\./);
 
   const pollingSnapshot = noticeSnapshot();
   pollingSnapshot.service.polling = true;
@@ -89,7 +89,7 @@ it("returns focus to main when a service snapshot disables Sync before dismissal
   close.focus();
   await userEvent.setup().keyboard("{Enter}");
 
-  expect(screen.queryByText(/GitHub sync failed\./)).toBeNull();
+  expect(screen.queryByText(/Source sync failed\./)).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole("main"));
 });
 
@@ -105,7 +105,7 @@ it("shows matching Sync and service diagnostics once with neutral service attrib
   const persistent = screen.getByRole("alert");
   expect(persistent.textContent).toContain("Factory reported a problem.\ndenied");
   expect(withinNoticeClose(persistent)).toBeNull();
-  expect(screen.queryByText(/GitHub sync failed\./)).toBeNull();
+  expect(screen.queryByText(/Source sync failed\./)).toBeNull();
 });
 
 function withinNoticeClose(notice: HTMLElement) {
@@ -118,18 +118,18 @@ it("keeps load, Sync, and service errors independent and dismissible by cause", 
   await showApp();
   vi.mocked(factoryApi.snapshot).mockRejectedValueOnce(new Error("load C"));
   fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
-  await screen.findByText(/GitHub sync failed\./);
+  await screen.findByText(/Source sync failed\./);
   await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(3));
   expect(screen.getByText(/Factory reported a problem\./).textContent).toContain("service B");
-  expect(screen.getByText(/GitHub sync failed\./).textContent).toContain("sync A");
+  expect(screen.getByText(/Source sync failed\./).textContent).toContain("sync A");
   expect(screen.getByText(/Could not load Factory data\./).textContent).toContain("load C");
 
   const load = screen.getByText(/Could not load Factory data\./).closest('[role="alert"]') as HTMLElement;
   fireEvent.click(withinNoticeClose(load)!);
-  const sync = screen.getByText(/GitHub sync failed\./).closest('[role="alert"]') as HTMLElement;
+  const sync = screen.getByText(/Source sync failed\./).closest('[role="alert"]') as HTMLElement;
   fireEvent.click(withinNoticeClose(sync)!);
   expect(screen.queryByText(/Could not load Factory data\./)).toBeNull();
-  expect(screen.queryByText(/GitHub sync failed\./)).toBeNull();
+  expect(screen.queryByText(/Source sync failed\./)).toBeNull();
   expect(screen.getByText(/Factory reported a problem\./).textContent).toContain("service B");
 });
 
@@ -156,7 +156,7 @@ it("does not reload or update a new App when an old Sync settles", async () => {
   const snapshotCalls = vi.mocked(factoryApi.snapshot).mock.calls.length;
   await act(async () => sync.resolve(undefined));
   expect(vi.mocked(factoryApi.snapshot)).toHaveBeenCalledTimes(snapshotCalls);
-  expect(screen.queryByText(/GitHub sync failed\./)).toBeNull();
+  expect(screen.queryByText(/Source sync failed\./)).toBeNull();
   current.unmount();
 });
 

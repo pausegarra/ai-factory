@@ -76,6 +76,8 @@ export const factoryApi = {
     : Promise.resolve({ agent, status: "preview", entries: [], checked_at: new Date().toISOString(), code: "desktop_required" }),
   agentAccounts: () => native ? command<AgentAccount[]>("get_agent_accounts") : Promise.resolve([]),
   startCodexLogin: (label: string) => command<CodexLogin>("start_codex_login", { label }),
+  openAzureRunResource: (runId: string) => command<void>("open_azure_run_resource", { runId }),
+  openAzurePublishedPr: (runId: string) => command<void>("open_azure_published_pr", { runId }),
   openCodexLogin: (accountId: string) => command<void>("open_codex_login", { accountId }),
   removeAgentAccount: (accountId: string) => command<void>("remove_agent_account", { accountId }),
   agentModels: (agent: Agent, tokenProfileId?: string) => command<AgentModel[]>("get_agent_models", { agent, ...(tokenProfileId === undefined ? {} : { tokenProfileId }) }),

@@ -14,6 +14,7 @@ import {
 } from "@phosphor-icons/react";
 import type { Run, RunDetail, RunView, Snapshot } from "../../domain/types";
 import { TRIGGERS } from "../../domain/types";
+import { repositoryLabel } from "../../domain/source-connectors";
 import type { LogViewMode } from "../../application/dto/run-log";
 import { factoryApi } from "../ipc/factory-api";
 import { orderRunSteps } from "../../application/run-step-order";
@@ -64,7 +65,7 @@ export function RunTable({
                   {run.title}
                 </button>
                 <span className="run-meta">
-                  {run.repository} <span>#{run.number}</span>
+                  {repositoryLabel(run)} <span>{run.azure_devops ? run.trigger_id === "new_issue" ? "Work Item " : "PR " : ""}#{run.number}</span>
                 </span>
               </td>
               <td>
@@ -114,7 +115,7 @@ export function RunsPage({
           ? ["queued", "running"].includes(r.status)
           : !["queued", "running"].includes(r.status))) &&
       (trigger === "all" || r.trigger_id === trigger) &&
-      `${r.title} ${r.repository} ${r.number} ${r.id}`
+      `${r.title} ${r.repository} ${repositoryLabel(r)} ${r.number} ${r.id}`
         .toLowerCase()
         .includes(query.toLowerCase()),
   );
@@ -420,13 +421,18 @@ function RunDetailContent({
       <div className="page-title run-page-title">
         <div>
           <span className="eyebrow">
-            {run.repository} · #{run.number}
+            {run.azure_devops ? `Azure DevOps · ${repositoryLabel(run)} · ${run.trigger_id === "new_issue" ? "Work Item" : "PR"}` : run.repository} · #{run.number}
           </span>
           <h1 ref={runHeading} tabIndex={-1} className="run-detail-title">{run.title}</h1>
           <p>
             {TRIGGERS[run.trigger_id]?.label} · Attempt {run.attempt} ·{" "}
             {date(run.created_at)}
           </p>
+          {run.azure_devops && (run.trigger_id === "pr_review" || run.trigger_id === "new_issue") && (
+            <button type="button" className="text-button" onClick={() => void factoryApi.openAzureRunResource(run.id).catch((error) => setActionError(noticeText("Could not open the Azure resource.", error)))}>
+              {run.trigger_id === "new_issue" ? "Open original Work Item" : "Open original PR"} <ArrowUpRight size={14} />
+            </button>
+          )}
         </div>
         <div className="run-action-group">
           <div className="run-actions">
@@ -454,6 +460,8 @@ function RunDetailContent({
       </Notice>}
       {actionError && <Notice id={`${runFeedbackId}-action-error`} close={() => setActionError("")} focusAfterClose={() => runHeading.current}>{actionError}</Notice>}
       {run.error && <Notice>{run.error}</Notice>}
+      {detail.azure_review_snapshot && <section className="panel mb-4"><h2>Checked revision</h2><p>Head <code>{detail.azure_review_snapshot.head_sha}</code></p><p>Base <code>{detail.azure_review_snapshot.base_sha}</code></p></section>}
+      {detail.azure_published_pr && <section className="panel mb-4"><h2>Published PR</h2><button type="button" className="text-button" onClick={() => void factoryApi.openAzurePublishedPr(run.id).catch((error) => setActionError(String(error)))}>PR #{detail.azure_published_pr.number}</button>{!detail.azure_published_pr.linked && <p>Work item link pending</p>}</section>}
       {!!detail.issue_work?.repositories.length && (
         <section className="panel mb-4" aria-label="Affected repositories">
           <div className="panel-heading">
@@ -514,7 +522,7 @@ function RunDetailContent({
             </span>
             <span>
               <Code size={16} />
-              Author <strong>{run.actor}</strong>
+              {run.azure_devops ? run.trigger_id === "new_issue" ? "Creator" : "Reviewer" : "Author"} <strong>{run.actor}</strong>
             </span>
             <span className="break-all">
               ID <code>{run.id}</code>

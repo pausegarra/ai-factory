@@ -44,7 +44,11 @@ pub(super) fn capture(
     if event.trigger_id != "new_issue"
         || !valid_repository(&event.repository)
         || event.number == 0
-        || !valid_login(&event.actor)
+        || if event.azure_devops.is_some() {
+            crate::azure_uuid(&event.actor).is_err()
+        } else {
+            !valid_login(&event.actor)
+        }
     {
         return Ok(());
     }
@@ -57,6 +61,7 @@ pub(super) fn capture(
         repository: event.repository,
         number: event.number,
         origin_token_profile_id: event.origin_token_profile_id,
+        azure_devops: event.azure_devops,
         actor: event.actor,
         run_attempt: state.attempt,
         revision,
@@ -77,6 +82,100 @@ pub(super) fn capture(
 }
 const ALLOWED:&str="EXISTS(SELECT 1 FROM runs WHERE id=issue_node_comments.run_id) AND NOT EXISTS(SELECT 1 FROM run_deletions WHERE run_id=issue_node_comments.run_id)";
 impl Store {
+    pub(crate) fn pending_issue_node_comment_keys(
+        &self,
+    ) -> Result<std::collections::HashSet<String>> {
+        let db = self.db.lock().unwrap();
+        let mut statement = db.prepare(&format!(
+            "SELECT key FROM issue_node_comments WHERE state='pending' AND {ALLOWED}"
+        ))?;
+        let keys = statement.query_map([], |row| row.get::<_, String>(0))?;
+        Ok(keys.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub(crate) fn claim_azure_comment(&self, key: &str, digest: &str) -> Result<bool> {
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction()?;
+        let raw: Option<String> = tx
+            .query_row("SELECT json FROM observations WHERE key=?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let previous: Option<serde_json::Value> =
+            raw.map(|raw| serde_json::from_str(&raw)).transpose()?;
+        if previous.as_ref().is_some_and(|value| {
+            value["state"] != "rejected"
+                || value["digest"].as_str() != Some(digest)
+                || value.get("id").is_some()
+        }) {
+            return Ok(false);
+        }
+        tx.execute("INSERT INTO observations VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET json=excluded.json",params![key,serde_json::json!({"digest":digest,"state":"sending"}).to_string()])?;
+        tx.commit()?;
+        Ok(true)
+    }
+    pub(crate) fn save_azure_comment_identity(
+        &self,
+        key: &str,
+        digest: &str,
+        id: Option<u64>,
+        confirmed: bool,
+    ) -> Result<bool> {
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction()?;
+        let raw: Option<String> = tx
+            .query_row("SELECT json FROM observations WHERE key=?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let previous: Option<serde_json::Value> =
+            raw.map(|raw| serde_json::from_str(&raw)).transpose()?;
+        if id == Some(0)
+            || confirmed && id.is_none()
+            || previous.as_ref().is_some_and(|value| {
+                value["digest"].as_str() != Some(digest)
+                    || id.is_some_and(|id| {
+                        value
+                            .get("id")
+                            .is_some_and(|known| known.as_u64() != Some(id))
+                    })
+                    || match value["state"].as_str() {
+                        Some("sending" | "rejected") => false,
+                        Some("confirmed") => value["id"].as_u64().is_none_or(|id| id == 0),
+                        _ => true,
+                    }
+            })
+        {
+            return Ok(false);
+        }
+        // A reconciliation read may observe a confirmed identity again.
+        // Never downgrade the durable receipt while checking the collection.
+        let state = if confirmed
+            || previous
+                .as_ref()
+                .is_some_and(|value| value["state"] == "confirmed")
+        {
+            "confirmed"
+        } else {
+            "sending"
+        };
+        let id = id.or_else(|| previous.as_ref().and_then(|value| value["id"].as_u64()));
+        let mut receipt = serde_json::json!({"digest":digest,"state":state});
+        if let Some(id) = id {
+            receipt["id"] = serde_json::json!(id);
+        }
+        tx.execute("INSERT INTO observations VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET json=excluded.json",params![key,receipt.to_string()])?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub(crate) fn defer_issue_node_comment(
+        &self,
+        key: &str,
+        at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<bool> {
+        Ok(self.db.lock().unwrap().execute(&format!("UPDATE issue_node_comments SET next_at=CASE WHEN julianday(next_at)<julianday(?2) THEN ?2 ELSE next_at END WHERE key=?1 AND state='pending' AND {ALLOWED}"),params![key,at.to_rfc3339()])?==1)
+    }
     pub(crate) fn due_issue_node_comment(&self, at: &str) -> Result<Option<IssueNodeCommentJob>> {
         let db = self.db.lock().unwrap();
         if !comments_enabled(&db)? {
@@ -165,6 +264,53 @@ mod tests {
         let mut settings = s.public_settings().unwrap();
         settings.issue_node_comments_enabled = enabled;
         s.save_settings(&settings).unwrap();
+    }
+
+    #[test]
+    fn azure_comment_pending_identity_preserves_confirmed_receipt() {
+        let (_dir, store, _) = setup();
+        let key = "azure-wit-comment:fixture";
+        let digest = "fixture-digest";
+        assert!(store
+            .save_azure_comment_identity(key, digest, Some(99), true)
+            .unwrap());
+        assert!(store
+            .save_azure_comment_identity(key, digest, Some(99), false)
+            .unwrap());
+        assert!(store
+            .save_azure_comment_identity(key, digest, None, false)
+            .unwrap());
+        let receipt = store.observation(key).unwrap().unwrap();
+        assert_eq!(receipt["state"], "confirmed");
+        assert_eq!(receipt["id"], 99);
+        assert!(!store
+            .save_azure_comment_identity(key, digest, Some(17), false)
+            .unwrap());
+        assert!(!store
+            .save_azure_comment_identity(key, "different", Some(99), false)
+            .unwrap());
+        let receipt = store.observation(key).unwrap().unwrap();
+        assert_eq!(receipt["state"], "confirmed");
+        assert_eq!(receipt["id"], 99);
+    }
+
+    #[test]
+    fn issue_node_comment_deferral_preserves_attempts_and_survives_reopen() {
+        let (dir, store, id) = setup();
+        set_comments_enabled(&store, true);
+        terminal(&store, &id, "succeeded");
+        let job = store.due_issue_node_comment(&now()).unwrap().unwrap();
+        let at = chrono::Utc::now() + chrono::Duration::minutes(1);
+        assert!(store.defer_issue_node_comment(&job.key, at).unwrap());
+        assert!(store.due_issue_node_comment(&now()).unwrap().is_none());
+        drop(store);
+        let reopened = Store::open(dir.path()).unwrap();
+        let due = reopened
+            .due_issue_node_comment(&at.to_rfc3339())
+            .unwrap()
+            .unwrap();
+        assert_eq!(job.key, due.key);
+        assert_eq!(job.failures, due.failures);
     }
 
     #[test]
@@ -394,11 +540,22 @@ mod tests {
         let (_d, s, id) = setup();
         terminal(&s, &id, "succeeded");
         let j = s.due_issue_node_comment(&now()).unwrap().unwrap();
+        assert!(s
+            .defer_issue_node_comment(&j.key, chrono::Utc::now() + chrono::Duration::minutes(1))
+            .unwrap());
+        assert!(s
+            .pending_issue_node_comment_keys()
+            .unwrap()
+            .contains(&j.key));
         let mut r = s.detail(&id).unwrap().run;
         r.status = "succeeded".into();
         s.save_run(&r).unwrap();
         let record = s.prepare_deletion(&id).unwrap().unwrap();
         assert!(!s.issue_node_comment_allowed(&j.key).unwrap());
+        assert!(!s
+            .pending_issue_node_comment_keys()
+            .unwrap()
+            .contains(&j.key));
         assert!(s.due_issue_node_comment(&now()).unwrap().is_none());
         assert!(!s
             .fail_issue_node_comment(&j.key, "transport", &now())

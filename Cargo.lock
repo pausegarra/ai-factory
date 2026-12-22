@@ -1185,6 +1185,7 @@ dependencies = [
  "jsonschema",
  "keyring",
  "libc",
+ "percent-encoding",
  "reqwest 0.12.28",
  "rusqlite",
  "serde",

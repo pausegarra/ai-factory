@@ -3,6 +3,9 @@ use crate::context::factory::application::interfaces::run_cleanup::RunCleanup;
 use crate::context::factory::domain::entities::pull_request_review::ReviewPullRequestClosed;
 use crate::context::factory::domain::entities::run_transition::RunTransition;
 use crate::context::factory::infrastructure::filesystem::run_cleanup::LocalRunCleanup;
+use crate::context::factory::infrastructure::rest_clients::azure_devops::{
+    polling::AzurePollState, AzureDevOps, AzureRateState,
+};
 use crate::context::factory::infrastructure::{
     processes::agents, repositories::store::Store, rest_clients::github::Github,
 };
@@ -57,7 +60,11 @@ pub struct Factory {
     _process_lock: std::fs::File,
     pub(crate) root: PathBuf,
     pub(crate) github_base: String,
-    pub(crate) store: Store,
+    pub(crate) store: Arc<Store>,
+    azure_base: String,
+    azure_rate_state: Arc<AzureRateState>,
+    pub(crate) azure_comment_state: tokio::sync::Mutex<crate::context::factory::infrastructure::rest_clients::azure_devops::boards_comments::AzureCommentState>,
+    pub(crate) azure_poll_state: tokio::sync::Mutex<AzurePollState>,
     pub(crate) events: broadcast::Sender<FactoryEvent>,
     pub(crate) wake: Notify,
     pub(crate) stop: CancellationToken,
@@ -110,6 +117,33 @@ impl Factory {
         credentials: Arc<dyn Credentials>,
         transport: Arc<dyn NotificationTransport>,
     ) -> Result<Arc<Self>> {
+        Self::open_with_transports(root, base, "https://dev.azure.com", credentials, transport)
+    }
+
+    pub fn open_with_provider_apis(
+        root: PathBuf,
+        github_base: &str,
+        azure_base: &str,
+        credentials: Arc<dyn Credentials>,
+    ) -> Result<Arc<Self>> {
+        let transport = crate::context::factory::infrastructure::rest_clients::notifications::ConnectorTransports::new()
+            .map_err(|_| anyhow::anyhow!("Cannot initialize notification transport"))?;
+        Self::open_with_transports(
+            root,
+            github_base,
+            azure_base,
+            credentials,
+            Arc::new(transport),
+        )
+    }
+
+    fn open_with_transports(
+        root: PathBuf,
+        base: &str,
+        azure_base: &str,
+        credentials: Arc<dyn Credentials>,
+        transport: Arc<dyn NotificationTransport>,
+    ) -> Result<Arc<Self>> {
         std::fs::create_dir_all(&root)?;
         let root = root.canonicalize()?;
         for d in ["workspaces", "memory", "sessions"] {
@@ -129,6 +163,19 @@ impl Factory {
         fs2::FileExt::try_lock_exclusive(&process_lock)
             .context("AI Factory is already using this application data directory")?;
         let store = Store::open_with_credentials(&root, credentials)?;
+        store.prune_expired_azure_rate_deadlines(chrono::Utc::now())?;
+        for entry in std::fs::read_dir(&root)? {
+            let entry = entry?;
+            if entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.strip_prefix("azure-git-"))
+                .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+                && entry.file_type()?.is_dir()
+            {
+                std::fs::remove_dir_all(entry.path())?;
+            }
+        }
         let cleanup = Arc::new(LocalRunCleanup::open(&root)?);
         for record in store.pending_deletions()? {
             crate::context::factory::application::use_cases::delete_run::resume(
@@ -159,7 +206,11 @@ impl Factory {
             )),
             root,
             github_base: base.into(),
-            store,
+            store: Arc::new(store),
+            azure_base: azure_base.into(),
+            azure_rate_state: Arc::new(AzureRateState::default()),
+            azure_poll_state: tokio::sync::Mutex::new(AzurePollState::default()),
+            azure_comment_state: tokio::sync::Mutex::new(Default::default()),
             events,
             wake: Notify::new(),
             stop: CancellationToken::new(),
@@ -284,6 +335,7 @@ impl Factory {
         let _gate = self.lifecycle_gate.lock().unwrap();
         for profile in &mut s.source_connectors {
             profile.account = profile.account.to_lowercase();
+            profile.normalize_title_prefixes()?;
             for values in [
                 &mut profile.owners,
                 &mut profile.authors,
@@ -420,7 +472,13 @@ impl Factory {
     }
     pub fn enqueue(&self, e: TriggerEvent) -> Result<Option<String>> {
         ensure!(
-            valid_repository(&e.repository) && e.number > 0 && valid_login(&e.actor),
+            valid_repository(&e.repository)
+                && e.number > 0
+                && if e.azure_devops.is_some() {
+                    azure_uuid(&e.actor).is_ok()
+                } else {
+                    valid_login(&e.actor)
+                },
             "Invalid event identity"
         );
         let id = self.store.admit_event(&e)?;
@@ -447,6 +505,48 @@ impl Factory {
         }
         Ok(id)
     }
+    pub(crate) async fn azure(&self, source: &SourceConnector) -> Result<AzureDevOps> {
+        let config = source
+            .azure_devops
+            .as_ref()
+            .context("Missing Azure DevOps configuration")?;
+        let token = self.store.token_for_azure_source(source).await?;
+        AzureDevOps::with_base(
+            &token,
+            &config.organization,
+            &source.account,
+            &self.azure_base,
+            self.store.clone(),
+            self.azure_rate_state.clone(),
+        )
+        .map(|client| client.for_source(source))
+    }
+
+    pub(crate) fn enqueue_azure_scan(
+        &self,
+        stamp: &AzureScanStamp,
+        events: &[TriggerEvent],
+        obsolete: &[Run],
+    ) -> Result<Vec<String>> {
+        let _gate = self.lifecycle_gate.lock().unwrap();
+        let (ids, cancelled) = self.store.admit_azure_scan(stamp, events, obsolete)?;
+        for transition in cancelled {
+            let id = transition.run.id.clone();
+            if let Some(worker) = self.active.lock().unwrap().get(&id) {
+                worker.cancel.cancel();
+            }
+            self.publish_run_transition(Some(transition));
+            self.emit("run_changed", Some(&id), None);
+        }
+        for id in &ids {
+            self.emit("run_created", Some(id), None);
+        }
+        if !ids.is_empty() {
+            self.wake.notify_one();
+        }
+        Ok(ids)
+    }
+
     pub(crate) fn github(&self, token: &str) -> Result<Github> {
         Ok(Github::with_base(token, &self.github_base)?.with_http_state(self.github_http.clone()))
     }
@@ -777,7 +877,12 @@ impl Factory {
         let _guard = self.poll_lock.lock().await;
         self.service.lock().unwrap().polling = true;
         self.emit("service_changed", None, None);
-        let result = Github::poll(self).await;
+        let github = Github::poll(self).await;
+        let azure = AzureDevOps::poll(self).await;
+        let result = match (github, azure) {
+            (Ok(()), result) | (result, Ok(())) => result,
+            (Err(github), Err(azure)) => Err(anyhow::anyhow!("{github}; {azure}")),
+        };
         {
             let mut status = self.service.lock().unwrap();
             status.polling = false;

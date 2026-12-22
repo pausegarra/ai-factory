@@ -1,3 +1,4 @@
+import { sourceSupportsTrigger } from "../../domain/source-connectors";
 import { useEffect, useRef, useState } from "react";
 import {
   ReactFlow,
@@ -489,7 +490,7 @@ export function FlowsPage({
                   </select>
                 </Field>
                 <AgentModelFields node={node} command={settings.commands[node.agent] ?? "agy"} boundAccountId={defaultCodexAccountId} onChange={updateNode} />
-                <TokenAgentFields node={node} sources={settings.source_connectors} commands={settings.commands} bindings={settings.codex_bindings} onChange={updateNode} />
+                <TokenAgentFields node={node} sources={settings.source_connectors.filter(source => sourceSupportsTrigger(source,flow.id))} commands={settings.commands} bindings={settings.codex_bindings} onChange={updateNode} />
                 <Field label="Workspace access">
                   <select
                     value={node.access}

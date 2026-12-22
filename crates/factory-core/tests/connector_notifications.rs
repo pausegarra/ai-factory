@@ -1150,3 +1150,120 @@ async fn release_routes_each_edge_only_to_matching_trigger_and_profile() {
             }));
     }
 }
+
+#[tokio::test]
+async fn azure_review_and_work_item_notifications_preserve_source_filter_and_label() {
+    use factory_core::context::factory::infrastructure::rest_clients::azure_devops::{
+        boards, review,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let transport = Arc::new(common::notifications::RecordingTransport::default());
+    let f = open(dir.path(), transport.clone());
+    let mut azure = connector("azure-notify", "azure", true, json!(["run_started"]));
+    azure["config"]["token_profile_ids"] = json!(["azure"]);
+    configure(
+        &f,
+        json!([connector(
+            "github-notify",
+            "github",
+            true,
+            json!(["run_started"])
+        )]),
+    );
+    let actor = "33333333-3333-4333-8333-333333333333";
+    let scope = AzureRepositoryScope {
+        project_id: "11111111-1111-4111-8111-111111111111".into(),
+        repository_id: "22222222-2222-4222-8222-222222222222".into(),
+    };
+    let raw = json!({"id":"azure","label":"Azure","type":"azure_devops","account":actor,"token":"private-fixture-pat","azure_devops":{"organization":"contoso","repositories":[scope],"boards":[scope]}});
+    let mut settings = f.settings().unwrap();
+    settings
+        .source_connectors
+        .push(serde_json::from_value(raw).unwrap());
+    settings
+        .notification_connectors
+        .push(serde_json::from_value(azure).unwrap());
+    settings.issue_node_comments_enabled = false;
+    f.save_settings(settings).unwrap();
+    let settings = f.settings().unwrap();
+    let source = settings.source_by_id("azure").unwrap();
+    let repo = json!({"id":scope.repository_id,"name":"Repo","project":{"id":scope.project_id,"name":"Project"}});
+    let pr = json!({"pullRequestId":17,"repository":repo,"status":"active","title":"Review private-fixture-pat","sourceRefName":"refs/heads/feature","targetRefName":"refs/heads/main","reviewers":[{"id":actor,"vote":0}],"createdBy":{"id":actor}});
+    let item = json!({"id":17,"rev":1,"fields":{"System.TeamProject":"Project","System.CreatedBy":{"id":actor},"System.Title":"[AI] Fix private-fixture-pat","System.Description":"Body private-fixture-pat","System.WorkItemType":"Bug","System.State":"Ready"}});
+    let states = json!({"value":[{"name":"Ready","category":"Proposed"}]});
+    let native = Arc::new(common::notifications::RecordingNotifications::default());
+    f.set_run_notification_sink(native.clone());
+    f.start_notification_delivery();
+    let mut event = review::candidate(source, &scope, &repo, &pr, &"a".repeat(40))
+        .unwrap()
+        .unwrap();
+    let mut invalid = event.clone();
+    invalid.payload["private-fixture-pat"] = json!("invalid");
+    assert!(f.enqueue(invalid).is_err());
+    event.payload["context"] = json!([{"description":"private-fixture-pat"}]);
+    let pr = f.enqueue(event).unwrap().unwrap();
+    let item = f
+        .enqueue(
+            boards::candidate(source, &scope, &repo, &item, &states)
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap()
+        .unwrap();
+    let github = enqueue(&f, 17);
+    for id in [&pr, &item] {
+        let detail = f.run_detail(id).unwrap();
+        if id == &item {
+            assert_eq!(
+                detail.event.payload["work_item"]["title"],
+                detail.event.title
+            );
+            assert_eq!(
+                detail.event.payload["work_item"]["description"],
+                detail.event.body
+            );
+        } else {
+            assert_eq!(
+                detail.event.payload["context"][0]["description"],
+                "[REDACTED]"
+            );
+        }
+        assert!(!serde_json::to_string(&detail)
+            .unwrap()
+            .contains("private-fixture-pat"));
+        let db = rusqlite::Connection::open(dir.path().join("factory.sqlite3")).unwrap();
+        let raw: String = db
+            .query_row("SELECT json || event FROM runs WHERE id=?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(!raw.contains("private-fixture-pat"));
+    }
+    for id in [&pr, &item, &github] {
+        f.set_run_status(id, "running", None).unwrap();
+        f.set_run_status(id, "running", None).unwrap();
+    }
+    transport.wait_for_calls(3).await;
+    f.shutdown().await;
+    let delivered = transport.messages();
+    let chats = transport.chats();
+    assert_eq!(delivered.len(), 3);
+    for (message, chat) in delivered.iter().zip(chats) {
+        assert!(!message.body.contains("private-fixture-pat"));
+        if message.run_id == pr {
+            assert_eq!(chat, "azure");
+            assert!(message
+                .body
+                .contains("Review requested · contoso/Project/Repo #17"));
+        } else if message.run_id == item {
+            assert_eq!(chat, "azure");
+            assert!(message
+                .body
+                .contains("Work Item · contoso/Project/Repo #17"));
+        } else {
+            assert_eq!(message.run_id, github);
+            assert_eq!(chat, "github");
+        }
+    }
+    assert_eq!(native.drain().len(), 3);
+}
