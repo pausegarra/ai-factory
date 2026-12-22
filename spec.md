@@ -1,6 +1,8 @@
 # Especificación de AI Factory
 
-AI Factory es una app desktop con motor Rust, host Tauri y UI React en inglés con tema oscuro. Ejecuta workflows visuales sobre eventos GitHub mediante Codex CLI u OpenCode CLI. Requiere Git y los agentes elegidos; no requiere Python ni `gh`.
+La [especificación de migración a GPUI](spec-gpui.md) define la retirada completa de Tauri y las pruebas de paridad con la versión actual.
+
+AI Factory es una app desktop con motor Rust e interfaz nativa GPUI en inglés con tema oscuro. Ejecuta workflows visuales sobre eventos GitHub mediante Codex CLI u OpenCode CLI. Requiere Git y los agentes elegidos; no requiere Python ni `gh`.
 
 El diseño completo está en [desktop](docs/superpowers/specs/2026-11-11-desktop-design.md). Las pruebas y límites de validación están en [verificación desktop](docs/desktop-verification.md).
 

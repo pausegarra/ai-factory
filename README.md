@@ -1,18 +1,18 @@
 # AI Factory
 
-Desktop app for local GitHub automation through visual workflows and CLI agents. Built with Tauri 2, Rust, React, React Flow and Tailwind CSS. English interface, dark theme. GitHub uses REST API tokens per account; the desktop app needs neither `gh` nor Python.
+Desktop app for local GitHub automation through visual workflows and CLI agents. Built with Rust and GPUI. English interface, dark theme. GitHub uses REST API tokens per account; the desktop app needs neither `gh` nor Python.
 
 ## Run locally
 
-Install Node.js 22.12+, Rust 1.93.1+, Git and the [native Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). Install the CLI for the agents you use. Connect Codex accounts in Settings → Agents. Authenticate OpenCode and Antigravity through their own CLIs.
+Install stable Rust, Git and the CLI for each agent you use. This workspace has been built with Rust 1.100.1. On macOS install Xcode Command Line Tools. The app compiles Metal shaders at runtime. See [.ci/ubuntu-build.Dockerfile](.ci/ubuntu-build.Dockerfile) for Ubuntu build dependencies. Connect Codex in Settings → Agents and authenticate OpenCode and Antigravity through their own CLIs.
 
 ```sh
-npm ci
-npm --prefix desktop ci
-npm run dev
+cargo run --locked -p factory-desktop
 ```
 
-`npm run dev` starts the native app and Rust engine. `npm --prefix desktop run dev` starts an explicit browser preview without a backend. Commands can be configured as absolute executable paths when your desktop session has a limited PATH.
+Quit the previous application before upgrading. The app uses the same local data directory, database, account homes and system credential store. On macOS, ⌘W and the red close button hide the window while the engine keeps working. Reopen from the Dock or the status menu. The app remembers the window size, position and display on quit. If the previous display is unavailable, the window opens centered on the primary display. ⌘Q and **Quit AI Factory** stop the engine and wait for cleanup. For a separate debug profile use `AI_FACTORY_DATA_DIR="$(mktemp -d)" cargo run --locked -p factory-desktop`.
+
+Commands can be configured as absolute executable paths when your desktop session has a limited PATH.
 
 To try Antigravity, sign in once by running `agy` in a terminal, then select **Antigravity** on a workflow step. The default executable is `agy`, configurable under **Settings → General → Agents and tools**. Factory uses the CLI's active account and lists the models returned by `agy models`. The integration requires a CLI with session settings and structured streaming output, verified with 1.5.18. Use a test repository for a first run. For direct Release publication, choose Codex or OpenCode.
 
@@ -77,7 +77,7 @@ History, session logs, structured results and project memory stay outside tempor
 
 ## Live operations
 
-Overview and Runs show queued, active and historical tasks. Run details include step states, session identity, results and live logs, with cancel/retry actions. Rust emits Tauri events for creation, lifecycle changes and output. The UI subscribes before reading its initial snapshot and repeats reads if events arrive during a request. Event lag forces resynchronization.
+Overview and Runs show queued, active and historical tasks. Run details include step states, session identity, results and live logs, with cancel/retry actions. The Rust engine emits local events for creation, lifecycle changes and output. The UI subscribes before reading its initial snapshot and repeats reads if events arrive during a request. Event lag forces resynchronization.
 
 Need attention counts events with an unresolved failed, interrupted or blocked
 attempt. A later successful attempt of the same event clears its contribution;
@@ -255,30 +255,26 @@ The previous daemon and its Python dependencies have been removed. The importer 
 ## Check and build
 
 ```sh
-npm --prefix desktop test
-npm --prefix desktop run build
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all -- --check
-npm run build
+cargo build --release --locked -p factory-desktop
 ```
 
-Build installers locally on native hosts: Windows x64 NSIS, macOS Apple Silicon app/DMG, and Ubuntu x64 deb/AppImage. Local bundles live under `target/release/bundle`, or `target/<target>/release/bundle` for an explicit target. Public signed distribution requires your own signing credentials.
+Build packages on their native hosts. On macOS run `bash .ci/package-macos.sh` for the ad hoc signed app and DMG or pass `--app-only`. On Windows run `makensis .ci\package-windows.nsi` after building the release executable. On Ubuntu run `bash .ci/package-linux.sh` for the deb or pass `--appimage` with appimagetool installed. Linux notifications use notify-send. Packages require the native graphics stack and Git. Public distribution requires separate signing.
 
-The [Ubuntu Dockerfile](.ci/ubuntu-build.Dockerfile) prepares a reproducible Ubuntu 22.04 x64 build host for Docker-based verification from macOS. Engine tests use local HTTP fixtures and fake agent CLI processes; they do not publish to GitHub.
+Run `bash .ci/test-window-size-macos.sh` to resize and move the window, hide and restore it, then verify both its position and content size across two relaunches in an isolated profile.
 
-
-For Docker verification on Apple Silicon with Docker's Rosetta support enabled:
+For native visual checks on macOS, run the following from a logged-in desktop session. The debug test uses a new directory per viewport, captures each view and exercises the editor, connector dialogs, window restoration and keyboard shortcuts. The screenshots are saved in the printed directories.
 
 ```sh
-docker build --platform linux/amd64 -f .ci/ubuntu-build.Dockerfile -t ai-factory-ubuntu-build:22.04 .
-docker run --rm --init --platform linux/amd64 \
-  -e AI_FACTORY_DOCKER_ROSETTA=1 \
-  -v "$PWD:/source:ro" -v ai-factory-ubuntu-work:/work \
-  ai-factory-ubuntu-build:22.04 bash /source/.ci/verify-ubuntu.sh
+cargo build --locked -p factory-desktop --features visual-tests
+for width in 1000 1440 1600; do
+  dir=$(mktemp -d)
+  echo "$dir"
+  AI_FACTORY_DATA_DIR="$dir" AI_FACTORY_TEST_WIDTH="$width" target/debug/factory-desktop --visual-tests || exit 1
+done
 ```
-
-The opt-in flag lets the verifier normalize three ELF padding bytes in the downloaded AppImage build helper if Rosetta rejects its AppImage marker. It retries packaging only after a confirmed linuxdeploy failure. Application code and generated installers are not patched by this workaround. Native x64 Linux hosts do not need the flag.
 
 ### Agent usage
 

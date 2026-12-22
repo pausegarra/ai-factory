@@ -4,7 +4,7 @@
 
 ## Platform
 
-web
+desktop
 
 ## Users
 
@@ -20,7 +20,7 @@ AI Factory links account-scoped GitHub discovery to editable workflows executed 
 
 ## Operating Context
 
-- The production interface uses web technologies inside a Tauri desktop app. The Rust engine runs locally. The browser preview is for frontend development. The repository documents desktop builds for macOS, Windows, and Ubuntu.
+- GPUI renders the native desktop interface. The engine runs locally in the same Rust process.
 - Operators configure GitHub source profiles, eligible owners and users, and agent accounts. Codex uses managed account assignments. OpenCode uses its configured CLI account.
 - Operators edit and activate workflows, then monitor queued and active work in Overview and Runs. Run details expose step status, structured results, and session logs. Operators can cancel or retry from the app. The app sends system notifications and supports filtered delivery to Telegram and Google Chat.
 
@@ -38,8 +38,7 @@ The product name is AI Factory. The desktop interface uses English and a dark th
 ## Evidence on Hand
 
 - Product setup, trigger rules, recovery behavior, and local data handling are documented in `README.md`.
-- Workflow activation and frontend preview instructions are documented in `desktop/README.md`. The desktop shell and bundle are configured in `src-tauri/tauri.conf.json`.
-- The shell’s app icon is at `desktop/src/assets/generated/app-icon.png`. Desktop bundle icons live in `src-tauri/icons/`.
+- See README for workflow activation, builds and the native visual checks. Desktop resources live in `crates/factory-desktop/assets/`.
 
 ## Product Principles
 
