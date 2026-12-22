@@ -161,7 +161,7 @@ impl Desktop {
         self.task(cx, async move { f.poll_now().await }, |this, result, cx| {
             this.polling = false;
             if let Err(e) = result {
-                this.notice = format!("GitHub sync failed. {e:#}");
+                this.notice = format!("Source sync failed. {e:#}");
             }
             this.refresh(cx);
         });

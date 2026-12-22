@@ -116,3 +116,9 @@ Los nombres abreviados identifican los 54 archivos Vitest de la referencia. La t
 | log-preview, logs, run-log-entry, run-log-projection, run-log-viewer, run-logs-live | `runs/log.rs` y pruebas del motor de streaming. Se comprueban fragmentación, Unicode, JSON incompleto y eventos de herramientas. | Lectura, copia y desplazamiento de logs largos con un agente activo. |
 
 La prueba de teclado usa el despachador de GPUI con un campo enfocado en una ventana nativa de macOS. El cierre con el botón rojo comparte la operación de ocultación. La prueba no genera eventos físicos del sistema. Los instaladores para Windows y Ubuntu requieren validación en esos sistemas. No se debe declarar equivalencia píxel a píxel a partir de las capturas.
+
+## Integración de Azure DevOps en 0.18.0
+
+La interfaz GPUI permite configurar la organización, el usuario, el PAT y los repositorios por proyecto en Sources. Cada proyecto puede asociarse a un repositorio de destino para Azure Boards. El motor Rust determina qué conectores aparecen en la activación del workflow y en la selección de agente por cuenta. Las preferencias guardadas se conservan cuando un conector deja de admitir un evento.
+
+Overview y Runs distinguen los Work Items y las revisiones de Azure Repos. El detalle valida los enlaces al recurso original y a la PR publicada antes de abrir el navegador. La prueba visual 12 muestra el formulario de Azure DevOps con datos ficticios.

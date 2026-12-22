@@ -27,7 +27,7 @@ fn validate_source_filter_changes(settings: &Settings, previous: &Settings) -> R
         if c.enabled && !unchanged {
             ensure!(
                 !ids.is_empty() && ids.iter().all(|id| settings.source_by_id(id).is_some()),
-                "Select available GitHub sources for notifications"
+                "Select available sources for notifications"
             );
         }
     }

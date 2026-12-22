@@ -3,36 +3,10 @@ use chrono::{DateTime, Local};
 use factory_core::{DeleteRunOutcome, NodeRun, RunDetail, RunView};
 use std::collections::{HashMap, HashSet};
 
+mod azure;
 mod detail;
 mod log;
 mod overview;
-
-const TRIGGERS: [(&str, &str, &str, &str); 4] = [
-    (
-        "new_issue",
-        "New task",
-        "Prefixed issue",
-        "Open issues whose titles start with the New issue prefix configured for their GitHub source, created by allowed authors.",
-    ),
-    (
-        "pr_approved",
-        "PR approved",
-        "PR approved",
-        "Current head approvals or OK comments merge the PR, then bump its version based on the diff.",
-    ),
-    (
-        "pr_review",
-        "Review requested",
-        "PR review",
-        "Review requests sent to your configured reviewers.",
-    ),
-    (
-        "release",
-        "Release",
-        "Release",
-        "Open issues whose trimmed title starts with the Release prefix configured for their GitHub source. Letter case matters. Created by allowed authors. Disabled by default.",
-    ),
-];
 
 #[derive(Default)]
 pub(super) struct History {
@@ -245,6 +219,42 @@ fn badge(status: &str) -> Div {
         .child(dot(color).size(px(4.)))
         .child(caption(name).text_color(rgb(color)))
 }
+fn repository_label(run: &Value) -> String {
+    let identity = &run["azure_devops"];
+    if identity.is_object() {
+        azure::repository(
+            string(&identity["organization"]),
+            string(&identity["project_name"]),
+            string(&identity["repository_name"]),
+        )
+    } else {
+        string(&run["repository"]).to_owned()
+    }
+}
+
+fn table_resource(run: &Value) -> String {
+    let kind = if run["azure_devops"].is_object() {
+        format!("{} ", azure::resource_name(string(&run["trigger_id"])))
+    } else {
+        String::new()
+    };
+    format!("{kind}#{}", run["number"])
+}
+
+fn matches_search(run: &Value, query: &str) -> bool {
+    query.is_empty()
+        || format!(
+            "{} {} {} {} {}",
+            string(&run["title"]),
+            string(&run["repository"]),
+            repository_label(run),
+            run["number"],
+            string(&run["id"])
+        )
+        .to_lowercase()
+        .contains(query)
+}
+
 fn table(runs: &[&Value], cx: &mut Context<Desktop>) -> Stateful<Div> {
     let line = || row().px(px(24.)).gap(px(16.)).min_w(px(760.)).w_full();
     let head = line()
@@ -291,8 +301,10 @@ fn table(runs: &[&Value], cx: &mut Context<Desktop>) -> Stateful<Div> {
                                 .truncate(),
                         )
                         .child(
-                            caption(format!("{}  #{}", string(&r["repository"]), r["number"]))
-                                .truncate(),
+                            row()
+                                .gap(px(8.))
+                                .child(caption(repository_label(r)).min_w_0().truncate())
+                                .child(caption(table_resource(r)).flex_shrink_0()),
                         ),
                 )
                 .child(
@@ -360,16 +372,7 @@ impl Desktop {
                 let running = active(string(&r["status"]));
                 (h.tab == 2 || (h.tab == 0) == running)
                     && (h.trigger == 0 || r["trigger_id"] == TRIGGERS[h.trigger - 1].0)
-                    && (query.is_empty()
-                        || format!(
-                            "{} {} {} {}",
-                            string(&r["title"]),
-                            string(&r["repository"]),
-                            r["number"],
-                            string(&r["id"])
-                        )
-                        .to_lowercase()
-                        .contains(&query))
+                    && matches_search(r, &query)
             })
             .collect();
         let tabs = row()

@@ -13,7 +13,7 @@ pub(crate) async fn prepare(
     let api = factory.github(
         &factory
             .store
-            .token_for_source(&factory.store.public_settings()?.source_for_event(event)?.id)
+            .token_for_github_source(&factory.store.public_settings()?.source_for_event(event)?.id)
             .await?,
     )?;
     let snapshot = api.pr_workspace(event).await?;

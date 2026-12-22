@@ -178,3 +178,5 @@ pub fn configured_settings() -> factory_core::Settings {
     });
     s
 }
+
+pub mod azure_http;

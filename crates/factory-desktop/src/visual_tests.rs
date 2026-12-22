@@ -17,13 +17,13 @@ pub(super) async fn run(
     window_handle
         .update(cx, |_, window, _| window.resize(dimensions))
         .unwrap();
-    for page in [0, 1, 2, 11, 3, 4, 6, 7, 8, 9, 10, 5] {
+    for page in [0, 1, 2, 11, 3, 4, 6, 7, 8, 12, 9, 10, 5] {
         cx.background_executor()
             .timer(Duration::from_millis(300))
             .await;
         view.update(cx, |v, cx| match page {
             11 => v.workflow_smoke(cx),
-            6..=10 => v.visit_preferences(page, cx),
+            6..=10 | 12 => v.visit_preferences(page, cx),
             _ => v.visit(page, cx),
         });
         cx.background_executor()

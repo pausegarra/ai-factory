@@ -6,7 +6,37 @@ use std::{collections::HashMap, sync::Arc};
 mod runs;
 mod settings;
 mod shell;
+mod sources;
+use sources::{source_label, source_ready, source_supports};
 mod workflows;
+
+const TRIGGERS: [(&str, &str, &str, &str); 4] = [
+    (
+        "new_issue",
+        "New task",
+        "Prefixed issue",
+        "Open GitHub issues from allowed authors and Azure Boards Work Items from the configured creator, whose titles start with the New issue prefix for their source.",
+    ),
+    (
+        "pr_approved",
+        "PR approved",
+        "PR approved",
+        "Current head approvals or OK comments merge the PR, then bump its version based on the diff.",
+    ),
+    (
+        "pr_review",
+        "Review requested",
+        "PR review",
+        "Review requests sent to your configured reviewers.",
+    ),
+    (
+        "release",
+        "Release",
+        "Release",
+        "Open issues whose trimmed title starts with the Release prefix configured for their GitHub source. Letter case matters. Created by allowed authors. Disabled by default.",
+    ),
+];
+
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Page {
     #[default]

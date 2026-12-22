@@ -10,6 +10,13 @@ struct Reference {
     key: String,
 }
 
+fn same_azure_source(source: &SourceConnector, expected: &SourceConnector) -> bool {
+    source.kind == SourceKind::AzureDevOps
+        && expected.kind == SourceKind::AzureDevOps
+        && source.credential_binding() == expected.credential_binding()
+        && source.azure_devops == expected.azure_devops
+}
+
 impl Store {
     fn metadata_with_refs(&self) -> Result<(Settings, HashMap<String, Reference>)> {
         // One short SQLite snapshot; no keychain I/O and no writer lock on read paths.
@@ -74,13 +81,81 @@ impl Store {
 
     /// Resolve the exact current connector, without consulting legacy references or logins.
     pub async fn token_for_source(&self, source_id: &str) -> Result<String> {
+        self.token_for_source_matching(source_id, |_| true).await
+    }
+
+    pub async fn token_for_github_source(&self, source_id: &str) -> Result<String> {
+        self.token_for_source_matching(source_id, |source| source.kind == SourceKind::GithubIssues)
+            .await
+    }
+
+    pub async fn token_for_azure_source(&self, expected: &SourceConnector) -> Result<String> {
+        self.token_for_source_matching(&expected.id, |source| same_azure_source(source, expected))
+            .await
+    }
+
+    // Direct admission may run before any provider request has loaded the PAT.
+    // Hydrate the source credential and all redaction secrets outside the
+    // admission transaction, including credentials from other sources.
+    pub(crate) fn load_azure_admission_secret(&self, stamp: &AzureScanStamp) -> Result<()> {
+        let refs = self.source_credential_refs()?;
+        let reference = refs
+            .get(&stamp.source_id)
+            .filter(|reference| reference.account == stamp.binding)
+            .ok_or_else(|| anyhow::anyhow!("Azure source credential unavailable"))?;
+        ensure!(
+            self.secret(&reference.key)?.is_some(),
+            "Azure source credential unavailable"
+        );
+        self.load_redaction_secrets()
+    }
+
+    /// The client already resolved its PAT through the credential store. Recheck
+    /// the current reference and cached value synchronously at the send boundary.
+    /// A changed or unloaded reference requires constructing a fresh client.
+    pub(crate) fn azure_source_token_is_current(
+        &self,
+        expected: &SourceConnector,
+        token: &str,
+    ) -> Result<bool> {
+        let (settings, refs) = self.metadata_with_refs()?;
+        let Some(source) = settings
+            .source_by_id(&expected.id)
+            .filter(|source| same_azure_source(source, expected))
+        else {
+            return Ok(false);
+        };
+        let Some(reference) = refs.get(&source.id).filter(|reference| {
+            reference
+                .account
+                .eq_ignore_ascii_case(&source.credential_binding())
+        }) else {
+            return Ok(false);
+        };
+        Ok(self
+            .secret_cache
+            .lock()
+            .unwrap()
+            .get(&reference.key)
+            .is_some_and(|cached| cached == token))
+    }
+
+    async fn token_for_source_matching(
+        &self,
+        source_id: &str,
+        matches: impl FnOnce(&SourceConnector) -> bool,
+    ) -> Result<String> {
         let reference = {
             let (settings, mut refs) = self.metadata_with_refs()?;
             let source = settings
                 .source_by_id(source_id)
                 .ok_or_else(|| anyhow::anyhow!("Source connector unavailable"))?;
+            ensure!(
+                matches(source),
+                "Source connector provider or scope changed"
+            );
             refs.remove(source_id)
-                .filter(|r| r.account.eq_ignore_ascii_case(&source.account))
+                .filter(|r| r.account.eq_ignore_ascii_case(&source.credential_binding()))
                 .ok_or_else(|| anyhow::anyhow!("No API token configured for source connector"))?
                 .key
         };
@@ -98,7 +173,7 @@ impl Store {
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| {
                     anyhow::anyhow!(
-                        "Stored GitHub credential is missing; replace the token in Sources"
+                        "Stored API credential is missing; replace the token in Sources"
                     )
                 })?;
             cache.lock().unwrap().insert(reference, secret.clone());
@@ -113,7 +188,7 @@ impl Store {
         for reference in self.source_credential_refs()?.values() {
             ensure!(
                 self.secret(&reference.key)?.is_some(),
-                "Cannot display historical logs: a stored GitHub credential is missing"
+                "Cannot display historical logs: a stored API credential is missing"
             );
         }
         for reference in self.notification_refs()?.values() {
@@ -184,9 +259,10 @@ impl Store {
         let (mut settings, refs) = self.metadata_with_refs()?;
         for profile in &mut settings.source_connectors {
             profile.token = None;
-            profile.has_token = refs
-                .get(&profile.id)
-                .is_some_and(|r| r.account.eq_ignore_ascii_case(&profile.account));
+            profile.has_token = refs.get(&profile.id).is_some_and(|r| {
+                r.account
+                    .eq_ignore_ascii_case(&profile.credential_binding())
+            });
         }
         Ok(settings)
     }
@@ -195,16 +271,16 @@ impl Store {
     pub fn settings(&self) -> Result<Settings> {
         let (mut settings, refs) = self.metadata_with_refs()?;
         for profile in &mut settings.source_connectors {
-            profile.token = match refs
-                .get(&profile.id)
-                .filter(|r| r.account.eq_ignore_ascii_case(&profile.account))
-            {
+            profile.token = match refs.get(&profile.id).filter(|r| {
+                r.account
+                    .eq_ignore_ascii_case(&profile.credential_binding())
+            }) {
                 Some(reference) => Some(
                     self.secret(&reference.key)?
                         .filter(|s| !s.is_empty())
                         .ok_or_else(|| {
                             anyhow::anyhow!(
-                                "Stored GitHub credential is missing; replace the token in Sources"
+                                "Stored API credential is missing; replace the token in Sources"
                             )
                         })?,
                 ),
@@ -228,13 +304,13 @@ impl Store {
         let old_refs = self.source_credential_refs()?;
         let mut refs = HashMap::new();
         for profile in &mut clean.source_connectors {
-            let existing = old_refs
-                .get(&profile.id)
-                .filter(|r| r.account.eq_ignore_ascii_case(&profile.account));
-            let previous = old
-                .source_connectors
-                .iter()
-                .find(|p| p.id == profile.id && p.account.eq_ignore_ascii_case(&profile.account));
+            let existing = old_refs.get(&profile.id).filter(|r| {
+                r.account
+                    .eq_ignore_ascii_case(&profile.credential_binding())
+            });
+            let previous = old.source_connectors.iter().find(|p| {
+                p.id == profile.id && p.credential_binding() == profile.credential_binding()
+            });
             let token = profile
                 .token
                 .take()
@@ -266,7 +342,7 @@ impl Store {
                 refs.insert(
                     profile.id.clone(),
                     Reference {
-                        account: profile.account.clone(),
+                        account: profile.credential_binding(),
                         key,
                     },
                 );
@@ -418,7 +494,12 @@ impl Store {
 }
 
 fn redaction_patterns(secret: &str) -> Vec<String> {
-    let mut patterns = vec![secret.to_owned()];
+    use crate::context::factory::infrastructure::processes::agents::base64_basic;
+    let mut patterns = vec![
+        secret.to_owned(),
+        base64_basic(&format!(":{secret}")),
+        base64_basic(&format!("x-access-token:{secret}")),
+    ];
     if let Ok(url) = reqwest::Url::parse(secret) {
         for (raw, (key, value)) in url
             .query()
@@ -440,4 +521,119 @@ fn redaction_patterns(secret: &str) -> Vec<String> {
         }
     }
     patterns
+}
+
+impl Store {
+    pub(crate) fn azure_scan_stamp(
+        &self,
+        source_id: &str,
+        scope: &AzureRepositoryScope,
+        trigger: &str,
+    ) -> Result<Option<AzureScanStamp>> {
+        self.azure_stamp(source_id, scope, trigger, true)
+    }
+
+    pub(crate) fn azure_comment_stamp(
+        &self,
+        source_id: &str,
+        scope: &AzureRepositoryScope,
+    ) -> Result<Option<AzureScanStamp>> {
+        self.azure_stamp(source_id, scope, "new_issue", false)
+    }
+
+    fn azure_stamp(
+        &self,
+        source_id: &str,
+        scope: &AzureRepositoryScope,
+        trigger: &str,
+        require_activation: bool,
+    ) -> Result<Option<AzureScanStamp>> {
+        let db = self.db.lock().unwrap();
+        let raw: Option<String> = db
+            .query_row("SELECT json FROM settings WHERE id=1", [], |row| row.get(0))
+            .optional()?;
+        let settings = raw
+            .map(|raw| serde_json::from_str(&raw))
+            .transpose()?
+            .unwrap_or_default();
+        Self::azure_stamp_in(
+            &db,
+            &settings,
+            source_id,
+            scope,
+            trigger,
+            require_activation,
+        )
+    }
+
+    pub(crate) fn azure_scan_stamp_in(
+        db: &rusqlite::Connection,
+        settings: &Settings,
+        source_id: &str,
+        scope: &AzureRepositoryScope,
+        trigger: &str,
+    ) -> Result<Option<AzureScanStamp>> {
+        Self::azure_stamp_in(db, settings, source_id, scope, trigger, true)
+    }
+
+    fn azure_stamp_in(
+        db: &rusqlite::Connection,
+        settings: &Settings,
+        source_id: &str,
+        scope: &AzureRepositoryScope,
+        trigger: &str,
+        require_activation: bool,
+    ) -> Result<Option<AzureScanStamp>> {
+        use sha2::{Digest, Sha256};
+        let Some(source) = settings.source_by_id(source_id) else {
+            return Ok(None);
+        };
+        let Some(config) = &source.azure_devops else {
+            return Ok(None);
+        };
+        if source.kind != SourceKind::AzureDevOps || !source.supports_trigger(trigger) {
+            return Ok(None);
+        }
+        let scopes = if trigger == "new_issue" {
+            &config.boards
+        } else {
+            &config.repositories
+        };
+        if !scopes.contains(scope)
+            || require_activation
+                && !settings.flows.iter().any(|flow| {
+                    flow.id == trigger
+                        && flow.activation_for_source(source_id, &settings.source_connectors)
+                            == ActivationState::Enabled
+                })
+        {
+            return Ok(None);
+        }
+        let binding = source.credential_binding();
+        let reference: Option<String> = db
+            .query_row(
+                "SELECT reference FROM source_credential_refs WHERE connector_id=?1 AND account=?2",
+                params![source_id, binding],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(reference) = reference else {
+            return Ok(None);
+        };
+        let signature = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&(
+                config,
+                &source.issue_title_prefix,
+                reference
+            ))?)
+        );
+        Ok(Some(AzureScanStamp {
+            source_id: source_id.into(),
+            scope: scope.clone(),
+            trigger: trigger.into(),
+            binding,
+            signature,
+        }))
+    }
 }

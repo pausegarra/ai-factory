@@ -322,9 +322,10 @@ impl Desktop {
             ("Agent usage", 1120., view)
         } else if self.preferences.picker {
             ("Choose a connector", 448., self.picker(cx))
-        } else if self.preferences.editor.is_some() {
+        } else if let Some(editor) = &self.preferences.editor {
+            let width = editor.dialog_width();
             let (title, form) = self.editor_form(window, cx);
-            (title, 672., form)
+            (title, width, form)
         } else {
             if let Some(previous) = self.preferences.dialog_focus.take() {
                 if previous.is_rendered(window) {
@@ -420,7 +421,16 @@ impl Desktop {
             )
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                 if e.keystroke.key == "escape" {
-                    this.dismiss_preferences(cx);
+                    if this
+                        .preferences
+                        .editor
+                        .as_mut()
+                        .is_some_and(|editor| editor.dismiss_board_picker())
+                    {
+                        cx.notify();
+                    } else {
+                        this.dismiss_preferences(cx);
+                    }
                     cx.stop_propagation();
                 }
             }));

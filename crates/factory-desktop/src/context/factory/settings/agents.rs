@@ -283,7 +283,7 @@ impl Desktop {
             .unwrap_or_default();
         if sources.is_empty() {
             bindings = bindings.child(note(
-                "Add a GitHub Issues connector in Sources to assign Codex accounts.",
+                "Add a source connector in Sources to assign Codex accounts.",
             ));
         }
         let ready = self

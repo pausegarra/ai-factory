@@ -153,11 +153,7 @@ fn capacity(data: &Value, width: f32, cx: &mut Context<Desktop>) -> Div {
 
 fn setup(token: bool, narrow: bool, cx: &mut Context<Desktop>) -> Div {
     let checklist = row().flex_wrap().mt(px(12.)).gap(px(16.)).children(
-        [
-            ("GitHub source connector", token),
-            ("Owners and permissions", false),
-        ]
-        .map(|(name, done)| {
+        [("Source connector", token), ("Access and scope", false)].map(|(name, done)| {
             let color = if done { 0xb0b0ae } else { 0x8a8a88 };
             row()
                 .gap(px(4.))
@@ -168,7 +164,7 @@ fn setup(token: bool, narrow: bool, cx: &mut Context<Desktop>) -> Div {
     let instructions = col().flex_1().min_w_0().gap(px(4.))
         .child(eyebrow("START WITH THE ESSENTIALS").font_weight(FontWeight::SEMIBOLD).text_color(rgb(0x9b9b99)))
         .child(title("Set up your first production line").text_size(px(if narrow{16.}else{18.})).line_height(px(28.)).font_weight(FontWeight::MEDIUM))
-        .child(caption("Add a GitHub Issues connector in Sources and configure its owners and permissions.").line_height(px(20.)))
+        .child(caption("Add a GitHub Issues or Azure DevOps connector in Sources and configure its access and scope.").line_height(px(20.)))
         .child(checklist);
     let robot = row()
         .size(px(64.))
@@ -199,15 +195,33 @@ fn setup(token: bool, narrow: bool, cx: &mut Context<Desktop>) -> Div {
         .child(setup)
 }
 
+fn first_task(ready: &[&Value]) -> String {
+    if ready.is_empty() {
+        return "Set up a source connector to discover work.".into();
+    }
+    let mut prefixes = HashSet::new();
+    for source in ready.iter().filter(|s| source_supports(s, "new_issue")) {
+        if source["type"] == "azure_devops" {
+            return "Create a Work Item in a mapped project with the configured title prefix."
+                .into();
+        }
+        prefixes.insert(source["issue_title_prefix"].as_str().unwrap_or("[AI]"));
+    }
+    match prefixes.len() {
+        0 => "Request a PR review from the configured Azure DevOps reviewer.".into(),
+        1 => format!("Open an issue whose title starts with {} in a connected repository. Your workflow starts automatically.", prefixes.into_iter().next().unwrap()),
+        _ => "Open an issue in a connected repository and start its title with the prefix configured for that source in Sources. Your workflow starts automatically.".into()
+    }
+}
+
 impl Desktop {
     pub(crate) fn overview(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let w = window.viewport_size().width;
         let narrow = w <= px(1200.);
         let sources = items(&self.settings["source_connectors"]);
-        let prefixes: HashSet<_> = sources
+        let ready: Vec<_> = sources
             .iter()
-            .filter(|s| s["has_token"] == true && !items(&s["owners"]).is_empty())
-            .map(|s| s["issue_title_prefix"].as_str().unwrap_or("[AI]"))
+            .filter(|source| source_ready(source))
             .collect();
         let metrics = &self.snapshot["metrics"];
         let runs = items(&self.snapshot["runs"]);
@@ -280,18 +294,39 @@ impl Desktop {
                         .child(caption(note))
                 }),
             );
-        let activity=panel().rounded(px(8.)).min_w_0().flex_1().child(panel_head()
-            .child(row().gap(px(12.)).child(dot(0xa0a09e)).child(title(if active{"On the production line"}else{"Recent activity"})))
-            .child(link("view-runs","View runs",cx,|this,cx|this.navigate(Page::Runs,cx)).child(icon("arrow-up-right",15.,0xaeaeac))))
-            .child(if recent.is_empty(){
-                let desc=match prefixes.len(){
-                    0=>"Set up a GitHub source to discover new issues.".into(),
-                    1=>format!("Open an issue whose title starts with {} in a connected repository. Your workflow starts automatically.", prefixes.iter().next().unwrap()),
-                    _=>"Open an issue in a connected repository and start its title with the prefix configured for that source in Sources. Your workflow starts automatically.".into()
-                };
-                empty("Ready for the first task",desc,true).into_any_element()
-            }else{table(&recent,cx).into_any_element()})
-            .child(footer().child(live("Listening for run events")).child(caption(format!("{} total tasks",count(&metrics["total"])))));
+        let activity = panel()
+            .rounded(px(8.))
+            .min_w_0()
+            .flex_1()
+            .child(
+                panel_head()
+                    .child(
+                        row()
+                            .gap(px(12.))
+                            .child(dot(0xa0a09e))
+                            .child(title(if active {
+                                "On the production line"
+                            } else {
+                                "Recent activity"
+                            })),
+                    )
+                    .child(
+                        link("view-runs", "View runs", cx, |this, cx| {
+                            this.navigate(Page::Runs, cx)
+                        })
+                        .child(icon("arrow-up-right", 15., 0xaeaeac)),
+                    ),
+            )
+            .child(if recent.is_empty() {
+                empty("Ready for the first task", first_task(&ready), true).into_any_element()
+            } else {
+                table(&recent, cx).into_any_element()
+            })
+            .child(
+                footer()
+                    .child(live("Listening for run events"))
+                    .child(caption(format!("{} total tasks", count(&metrics["total"])))),
+            );
         let mut flows = col().gap(px(16.));
         for (row_index, chunk) in items(&self.settings["flows"]).chunks(3).enumerate() {
             let cards = row().items_stretch().gap(px(16.)).children((0..3).map(|i| {
@@ -388,7 +423,7 @@ impl Desktop {
                     .child(caption(Local::now().format("%B %-d, %Y").to_string())),
             )
             .child(stats)
-            .when(prefixes.is_empty(), |el| {
+            .when(ready.is_empty(), |el| {
                 el.child(setup(
                     sources.iter().any(|s| s["has_token"] == true),
                     narrow,
@@ -445,7 +480,7 @@ impl Desktop {
                             .gap(px(8.))
                             .child(icon("clock", 14., 0x929290))
                             .child(caption(format!(
-                                "Last GitHub check: {}",
+                                "Last source check: {}",
                                 date(string(&self.snapshot["service"]["last_poll_at"]))
                             ))),
                     )
@@ -457,8 +492,46 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::needs_attention;
-    use serde_json::json;
+    use super::{first_task, needs_attention, source_ready};
+    use serde_json::{Value, json};
+
+    #[test]
+    fn onboarding_follows_ready_sources_and_their_supported_triggers() {
+        let scope = json!({"project_id":"11111111-1111-4111-8111-111111111111","repository_id":"22222222-2222-4222-8222-222222222222"});
+        let mut azure = json!({
+            "id":"azure","label":"Azure","type":"azure_devops",
+            "account":"33333333-3333-4333-8333-333333333333",
+            "has_token":true,"owners":[],"authors":[],"reviewers":[],
+            "azure_devops":{"organization":"contoso","repositories":[scope],"boards":[]}
+        });
+        let github = json!({"id":"github","label":"GitHub","account":"dev","type":"github_issues","has_token":true,"owners":["example"],"issue_title_prefix":"bot:"});
+        let hint = |sources: &[&Value]| {
+            first_task(
+                &sources
+                    .iter()
+                    .copied()
+                    .filter(|s| source_ready(s))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            hint(&[&azure]),
+            "Request a PR review from the configured Azure DevOps reviewer."
+        );
+        assert!(hint(&[&azure, &github]).contains("starts with bot:"));
+        azure["azure_devops"]["boards"] = json!([scope]);
+        assert_eq!(
+            hint(&[&azure]),
+            "Create a Work Item in a mapped project with the configured title prefix."
+        );
+        assert!(hint(&[&github, &azure]).contains("Work Item"));
+        azure["has_token"] = json!(false);
+        assert_eq!(
+            hint(&[&azure]),
+            "Set up a source connector to discover work."
+        );
+    }
+
     #[test]
     fn attention_resolves_approvals_across_heads_without_counting_pending_retries() {
         let run = |repo: &str, id: &str, status: &str, n: u64| json!({"repository":repo,"trigger_id":"pr_approved","number":1,"id":id,"event_id":id,"status":status,"created_at":format!("2026-01-01T00:00:00.{n:09}Z")});

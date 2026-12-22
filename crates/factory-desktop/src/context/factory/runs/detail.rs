@@ -258,10 +258,7 @@ impl Desktop {
             return;
         }
         let ticket = self.history.serial;
-        let warning = format!(
-            "{}\n{} #{} · Attempt {}\n{}\n\nThis permanently deletes this run and its local logs, results, artifacts, memory and remaining workspace. This cannot be undone. GitHub resources, other runs and shared import archives are kept. If no other attempts remain, eligible work can run again on the next sync.",
-            run.title, run.repository, run.number, run.attempt, run.id
-        );
+        let warning = deletion_warning(run);
         let response = window.prompt(
             PromptLevel::Warning,
             "Delete run?",
@@ -282,6 +279,64 @@ impl Desktop {
             }
         })
         .detach();
+    }
+}
+
+fn run_repository(run: &factory_core::Run) -> String {
+    match &run.azure_devops {
+        Some(az) => format!(
+            "Azure DevOps · {}",
+            azure::repository(&az.organization, &az.project_name, &az.repository_name)
+        ),
+        None => run.repository.clone(),
+    }
+}
+
+fn deletion_warning(run: &factory_core::Run) -> String {
+    let retention = if run.azure_devops.is_some() {
+        "Azure DevOps resources, other runs and shared import archives are kept. Factory retains the record of consumed work, so it will not run automatically again. Retry before deleting the last recoverable attempt."
+    } else {
+        "GitHub resources, other runs and shared import archives are kept. If no other attempts remain, eligible work can run again on the next sync."
+    };
+    format!(
+        "{}\n{} #{} · Attempt {}\n{}\n\nThis permanently deletes this run and its local logs, results, artifacts, memory and remaining workspace. This cannot be undone. {retention}",
+        run.title,
+        run_repository(run),
+        run.number,
+        run.attempt,
+        run.id
+    )
+}
+
+fn actor_role(run: &factory_core::Run) -> &'static str {
+    match (&run.azure_devops, run.trigger_id.as_str()) {
+        (Some(_), "new_issue") => "Creator",
+        (Some(_), _) => "Reviewer",
+        _ => "Author",
+    }
+}
+
+fn run_heading(run: &factory_core::Run, trigger: &str, cx: &mut Context<Desktop>) -> Div {
+    let mut repo = run_repository(run);
+    let kind = azure::resource_name(&run.trigger_id);
+    if run.azure_devops.is_some() {
+        repo.push_str(&format!(" · {kind}"));
+    }
+    let heading = page_title(
+        format!("{repo} · #{}", run.number),
+        run.title.clone(),
+        format!(
+            "{trigger} · Attempt {} · {}",
+            run.attempt,
+            date(&run.created_at)
+        ),
+        false,
+    );
+    if run.azure_devops.is_some() && matches!(run.trigger_id.as_str(), "new_issue" | "pr_review") {
+        heading
+            .child(row().child(azure::Resource::Original.link(format!("Open original {kind}"), cx)))
+    } else {
+        heading
     }
 }
 
@@ -429,20 +484,34 @@ impl Session {
             row()
                 .gap(px(24.))
                 .mb(px(16.))
-                .child(page_title(
-                    format!("{} · #{}", run.repository, run.number),
-                    run.title.clone(),
-                    format!(
-                        "{trigger} · Attempt {} · {}",
-                        run.attempt,
-                        date(&run.created_at)
-                    ),
-                    false,
-                ))
+                .child(run_heading(run, trigger, cx))
                 .child(actions),
         );
         if let Some(error) = &run.error {
             content = content.child(warning(error.clone()));
+        }
+        if let Some(revision) = &detail.azure_review_snapshot {
+            content = content.child(
+                panel()
+                    .p(px(20.))
+                    .gap(px(8.))
+                    .child(title("Checked revision"))
+                    .child(code(format!("Head  {}", revision.head_sha)))
+                    .child(code(format!("Base  {}", revision.base_sha))),
+            );
+        }
+        if let Some(pr) = &detail.azure_published_pr {
+            content =
+                content.child(
+                    panel()
+                        .p(px(20.))
+                        .gap(px(8.))
+                        .child(title("Published PR"))
+                        .child(row().child(
+                            azure::Resource::PublishedPr.link(format!("PR #{}", pr.number), cx),
+                        ))
+                        .when(!pr.linked, |el| el.child(caption("Work item link pending"))),
+                );
         }
         if let Some(work) = &detail.issue_work
             && !work.repositories.is_empty()
@@ -580,8 +649,10 @@ impl Session {
                     )
                     .child(
                         row()
+                            .gap(px(8.))
+                            .flex_wrap()
                             .justify_between()
-                            .child(caption("Author"))
+                            .child(caption(actor_role(run)))
                             .child(caption(run.actor.clone())),
                     )
                     .child(caption(format!("ID   {}", run.id))),
@@ -831,6 +902,116 @@ mod tests {
             "nodes":[node("right"),node("end"),node("left")]
         })).unwrap()
     }
+    fn azure_fixture(trigger: &str) -> RunDetail {
+        let mut detail = fixture();
+        let identity = factory_core::AzureSourceIdentity {
+            organization: "contoso".into(),
+            project_id: "11111111-1111-4111-8111-111111111111".into(),
+            repository_id: "22222222-2222-4222-8222-222222222222".into(),
+            project_name: "My Project".into(),
+            repository_name: "My Repo".into(),
+            actor_id: "33333333-3333-4333-8333-333333333333".into(),
+        };
+        detail.run.origin_token_profile_id = Some("deleted-source".into());
+        detail.run.trigger_id = trigger.into();
+        detail.run.actor = identity.actor_id.clone();
+        detail.run.repository = identity.repository_key();
+        detail.run.url = identity.web_url(detail.run.number, trigger).unwrap();
+        detail.event.azure_devops = Some(identity.clone());
+        detail.run.azure_devops = Some(identity);
+        detail
+    }
+
+    #[test]
+    fn azure_history_supports_both_repository_keys_and_provider_labels() {
+        use super::super::{matches_search, repository_label, table_resource};
+        for (trigger, role, resource) in [
+            ("new_issue", "Creator", "Work Item #8"),
+            ("pr_review", "Reviewer", "PR #8"),
+        ] {
+            let run = azure_fixture(trigger).run;
+            let row = json!(run);
+            assert_eq!(repository_label(&row), "contoso/My Project/My Repo");
+            assert_eq!(table_resource(&row), resource);
+            assert!(matches_search(&row, "contoso/my project/my repo"));
+            assert!(matches_search(&row, &run.repository));
+            assert!(!matches_search(&row, "unrelated"));
+            assert_eq!(super::actor_role(&run), role);
+            let warning = super::deletion_warning(&run);
+            assert!(warning.contains("Azure DevOps · contoso/My Project/My Repo #8"));
+            assert!(warning.contains("will not run automatically again"));
+            assert!(!warning.contains("GitHub resources"));
+        }
+        let github = fixture().run;
+        assert_eq!(super::actor_role(&github), "Author");
+        assert_eq!(table_resource(&json!(github)), "#8");
+        assert!(super::deletion_warning(&github).contains("eligible work can run again"));
+    }
+
+    #[test]
+    fn original_azure_links_use_persisted_identity_without_a_configured_source() {
+        use super::azure::Resource;
+        for (trigger, path) in [
+            ("new_issue", "_workitems/edit/8"),
+            ("pr_review", "_git/My%20Repo/pullrequest/8"),
+        ] {
+            let mut detail = azure_fixture(trigger);
+            assert_eq!(
+                Resource::Original.url(&detail).unwrap(),
+                format!("https://dev.azure.com/contoso/My%20Project/{path}")
+            );
+            detail.run.url.push_str("?override=true");
+            assert!(Resource::Original.url(&detail).is_err());
+        }
+        assert!(Resource::Original.url(&fixture()).is_err());
+    }
+
+    #[test]
+    fn published_azure_pr_links_validate_origin_path_and_number() {
+        use super::azure::Resource;
+        let mut detail = azure_fixture("new_issue");
+        let target = Resource::PublishedPr;
+        assert!(target.url(&detail).is_err());
+        let valid = "https://dev.azure.com/contoso/My%20Project/_git/My%20Repo/pullrequest/17";
+        detail.azure_published_pr = Some(factory_core::AzurePublishedPr {
+            number: 17,
+            url: valid.into(),
+            head_sha: "a".repeat(40),
+            linked: false,
+        });
+        let mut opened = Vec::new();
+        target
+            .open_with(&detail, |url| {
+                opened.push(url);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(opened, [valid]);
+        detail.azure_published_pr.as_mut().unwrap().linked = true;
+        assert_eq!(target.url(&detail).unwrap(), valid);
+        for invalid in [
+            valid.replace("https:", "http:"),
+            valid.replace("dev.azure.com", "dev.azure.com.example.org"),
+            valid.replace("dev.azure.com", "dev.azure.com:8080"),
+            valid.replace("dev.azure.com", "name:password@dev.azure.com"),
+            valid.replace("contoso", "another"),
+            valid.replace("_git", "_build"),
+            valid.replace("My%20Repo", ""),
+            valid.replace("My%20Project", ""),
+            valid.replace("17", "18"),
+            format!("{valid}/files"),
+            format!("{valid}?redirect=true"),
+            format!("{valid}#files"),
+        ] {
+            detail.azure_published_pr.as_mut().unwrap().url = invalid;
+            assert!(
+                target
+                    .open_with(&detail, |_| panic!("Unexpected browser launch"))
+                    .is_err()
+            );
+        }
+    }
+
     #[test]
     fn step_order_obeys_dependencies_and_definition_order() {
         let detail = fixture();

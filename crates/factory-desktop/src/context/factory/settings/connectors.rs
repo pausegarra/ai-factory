@@ -1,4 +1,5 @@
 use super::*;
+mod azure;
 use factory_core::context::factory::domain::entities::{
     notification_connector::{NotificationConnector, validate_connectors},
     source_connector::SourceConnector,
@@ -12,22 +13,32 @@ const EVENTS: [(&str, &str); 4] = [
     ("run_failed", "Run failed"),
     ("run_blocked", "Run blocked"),
 ];
-const TRIGGERS: [(&str, &str); 4] = [
-    ("new_issue", "New issue"),
-    ("pr_review", "PR review"),
-    ("pr_approved", "PR approved"),
-    ("release", "Release"),
-];
 pub(super) struct Editor {
     draft: Value,
     original: Value,
     index: Option<usize>,
     error: String,
+    board_project: Option<String>,
+}
+
+impl Editor {
+    pub(super) fn dialog_width(&self) -> f32 {
+        // Leave room for complete UUIDs in the two-column scope editor.
+        if self.draft["type"] == "azure_devops" {
+            864.
+        } else {
+            672.
+        }
+    }
+    pub(super) fn dismiss_board_picker(&mut self) -> bool {
+        self.board_project.take().is_some()
+    }
 }
 
 fn provider(kind: &str) -> (&'static str, &'static str) {
     match kind {
         "github_issues" => ("GitHub Issues", "github-logo"),
+        "azure_devops" => ("Azure DevOps", "git-branch-fill"),
         "telegram" => ("Telegram", "telegram-logo"),
         "google_chat" => ("Google Chat", "chat-circle"),
         _ => ("Unsupported", "plugs"),
@@ -37,11 +48,19 @@ fn provider(kind: &str) -> (&'static str, &'static str) {
 fn connector(kind: &str) -> Value {
     let id = uuid::Uuid::new_v4().to_string();
     let (name, _) = provider(kind);
-    if kind == "github_issues" {
-        return json!({"id":id,"label":name,"type":kind,"account":"","owners":[],"authors":[],"reviewers":[],"has_token":false,
-            "issue_title_prefix":"[AI]","release_issue_title_prefix":"[RELEASE]","review_all_open_pull_requests":false,"pull_request_authors":[]});
+    if matches!(kind, "github_issues" | "azure_devops") {
+        let mut source = json!(SourceConnector {
+            id,
+            label: name.into(),
+            ..Default::default()
+        });
+        source["type"] = json!(kind);
+        if kind == "azure_devops" {
+            source["azure_devops"] = json!({"organization":"","repositories":[],"boards":[]});
+        }
+        return source;
     }
-    let mut config = json!({"triggers":TRIGGERS.map(|(key,_)|key),"token_profile_ids":[]});
+    let mut config = json!({"triggers":TRIGGERS.map(|(key,..)|key),"token_profile_ids":[]});
     if kind == "telegram" {
         config["chat_id"] = json!("");
         config["has_token"] = json!(false);
@@ -76,21 +95,44 @@ fn trim_secret(obj: &mut Value, key: &str) {
     }
 }
 
+fn github_only(sources: &[Value]) -> bool {
+    !sources.is_empty()
+        && sources
+            .iter()
+            .all(|source| source["type"] == "github_issues")
+}
+
+fn has_credential(saved: &Value, draft: &Value) -> bool {
+    let same = |a: &Value, b: &Value| {
+        value_text(a)
+            .trim()
+            .eq_ignore_ascii_case(value_text(b).trim())
+    };
+    saved["has_token"] == true
+        && saved["id"] == draft["id"]
+        && saved["type"] == draft["type"]
+        && same(&saved["account"], &draft["account"])
+        && (draft["type"] != "azure_devops"
+            || same(
+                &saved["azure_devops"]["organization"],
+                &draft["azure_devops"]["organization"],
+            ))
+}
+
 fn normalized(editor: &Editor, sources: &[Value]) -> anyhow::Result<Value> {
     use anyhow::ensure;
     let mut item = editor.draft.clone();
     item["label"] = json!(value_text(&item["label"]).trim());
-    if item["type"] == "github_issues" {
+    if item["type"] == "github_issues" || item["type"] == "azure_devops" {
         item["account"] = json!(value_text(&item["account"]).trim().to_ascii_lowercase());
         for key in ["issue_title_prefix", "release_issue_title_prefix"] {
             item[key] = json!(value_text(&item[key]).trim());
         }
         trim_secret(&mut item, "token");
-        item["has_token"] = json!(
-            editor.original["has_token"] == true
-                && value_text(&editor.original["account"])
-                    .eq_ignore_ascii_case(&value_text(&item["account"]))
-        );
+        if item["type"] == "azure_devops" {
+            azure::normalize(&mut item)?;
+        }
+        item["has_token"] = json!(has_credential(&editor.original, &item));
         let source: SourceConnector = serde_json::from_value(item.clone())?;
         source.validate()?;
         ensure!(
@@ -105,6 +147,20 @@ fn normalized(editor: &Editor, sources: &[Value]) -> anyhow::Result<Value> {
             item["config"]["chat_id"] = json!(value_text(&item["config"]["chat_id"]).trim());
         }
         let parsed: NotificationConnector = serde_json::from_value(item.clone())?;
+        if parsed.enabled
+            && item["config"]["triggers"]
+                .as_array()
+                .is_some_and(Vec::is_empty)
+        {
+            anyhow::bail!(
+                "Select at least one {} trigger.",
+                if github_only(sources) {
+                    "GitHub"
+                } else {
+                    "workflow"
+                }
+            );
+        }
         validate_connectors(&[parsed])?;
         if item["enabled"] == true {
             let ids = item["config"]["token_profile_ids"]
@@ -116,7 +172,12 @@ fn normalized(editor: &Editor, sources: &[Value]) -> anyhow::Result<Value> {
                     && ids
                         .iter()
                         .all(|id| sources.iter().any(|source| source["id"] == *id)),
-                "Select available GitHub sources."
+                "Select available {}.",
+                if github_only(sources) {
+                    "GitHub sources"
+                } else {
+                    "source connectors"
+                }
             );
             if telegram {
                 ensure!(
@@ -201,7 +262,7 @@ impl Desktop {
                 "Configure where Factory discovers work.",
                 "plugs",
                 "No source connectors",
-                "Add a GitHub Issues connector to discover work.",
+                "Add a GitHub Issues or Azure DevOps connector to discover work.",
             )
         } else {
             (
@@ -322,7 +383,7 @@ impl Desktop {
 
     pub(super) fn picker(&self, cx: &mut Context<Self>) -> Div {
         let choices: &[&str] = if matches!(self.page, Page::Sources) {
-            &["github_issues"]
+            &["github_issues", "azure_devops"]
         } else {
             &["telegram", "google_chat"]
         };
@@ -341,11 +402,17 @@ impl Desktop {
 
     fn edit_connector(&mut self, draft: Value, index: Option<usize>, cx: &mut Context<Self>) {
         self.preferences.picker = false;
+        let original = self.saved[self.connector_key()]
+            .as_array()
+            .and_then(|items| items.iter().find(|saved| saved["id"] == draft["id"]))
+            .cloned()
+            .unwrap_or_else(|| json!({"id":draft["id"]}));
         self.preferences.editor = Some(Editor {
-            original: draft.clone(),
+            original,
             draft,
             index,
             error: String::new(),
+            board_project: None,
         });
         self.clear_inputs();
         cx.notify();
@@ -417,7 +484,9 @@ impl Desktop {
             "owners" | "authors" | "reviewers" | "pull_request_authors"
         );
         let item = &self.preferences.editor.as_ref().unwrap().draft;
-        let raw = if config {
+        let raw = if key == "organization" {
+            &item["azure_devops"][key]
+        } else if config {
             &item["config"][key]
         } else {
             &item[key]
@@ -436,7 +505,9 @@ impl Desktop {
             cx,
             move |this, v, cx| {
                 if let Some(editor) = this.preferences.editor.as_mut() {
-                    let obj = if config {
+                    let obj = if key == "organization" {
+                        &mut editor.draft["azure_devops"]
+                    } else if config {
                         &mut editor.draft["config"]
                     } else {
                         &mut editor.draft
@@ -468,9 +539,7 @@ impl Desktop {
     fn source_form(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let item = &self.preferences.editor.as_ref().unwrap().draft;
         let broad = item["review_all_open_pull_requests"] == true;
-        let has_token = item["has_token"] == true
-            && value_text(&self.preferences.editor.as_ref().unwrap().original["account"])
-                .eq_ignore_ascii_case(value_text(&item["account"]).trim());
+        let has_token = has_credential(&self.preferences.editor.as_ref().unwrap().original, item);
         let scope_checkbox = row()
             .id("review-all")
             .tab_index(0)
@@ -536,7 +605,7 @@ impl Desktop {
         if key == "token_profile_ids" {
             if choices.is_empty() {
                 group = group.child(note(
-                    "Add a GitHub Issues connector in Sources to enable this connector.",
+                    "Add a source connector in Sources to enable this connector.",
                 ));
             }
             for id in selected.iter().filter_map(Value::as_str) {
@@ -638,16 +707,28 @@ impl Desktop {
             EVENTS.map(|(k, n)| (k.to_owned(), n.to_owned())).to_vec(),
             cx,
         ))
-        .child(self.filter_group(
-            "triggers",
-            "GitHub triggers",
-            TRIGGERS.map(|(k, n)| (k.to_owned(), n.to_owned())).to_vec(),
-            cx,
-        ))
+        .child(
+            self.filter_group(
+                "triggers",
+                if github_only(sources) {
+                    "GitHub triggers"
+                } else {
+                    "Workflow triggers"
+                },
+                TRIGGERS
+                    .map(|(k, n, ..)| (k.to_owned(), n.to_owned()))
+                    .to_vec(),
+                cx,
+            ),
+        )
         .child(
             self.filter_group(
                 "token_profile_ids",
-                "GitHub sources",
+                if github_only(sources) {
+                    "GitHub sources"
+                } else {
+                    "Source connectors"
+                },
                 sources
                     .iter()
                     .map(|s| (value_text(&s["id"]), source_label(s, sources)))
@@ -670,7 +751,10 @@ impl Desktop {
             "Changes apply to this page. Use Save changes to save your settings.",
         ));
         let error = editor.error.clone();
-        let supported = matches!(kind.as_str(), "github_issues" | "telegram" | "google_chat");
+        let supported = matches!(
+            kind.as_str(),
+            "github_issues" | "azure_devops" | "telegram" | "google_chat"
+        );
         if supported {
             body = body
                 .child(
@@ -682,6 +766,8 @@ impl Desktop {
                 )
                 .child(if kind == "github_issues" {
                     self.source_form(window, cx)
+                } else if kind == "azure_devops" {
+                    self.azure_form(window, cx)
                 } else {
                     self.notification_form(window, cx)
                 });
@@ -758,6 +844,10 @@ impl Desktop {
                 // Capture an empty view without querying installed CLIs or account credentials.
                 self.preferences.usage.visible = true;
             }
+            12 => {
+                self.navigate(Page::Sources, cx);
+                self.edit_connector(azure::example(), None, cx);
+            }
             _ => panic!("Unknown preferences page"),
         }
         cx.notify();
@@ -765,16 +855,18 @@ impl Desktop {
 }
 
 #[cfg(test)]
+fn edit(draft: Value) -> Editor {
+    Editor {
+        original: draft.clone(),
+        draft,
+        index: Some(0),
+        error: String::new(),
+        board_project: None,
+    }
+}
+#[cfg(test)]
 mod tests {
     use super::*;
-    fn edit(draft: Value) -> Editor {
-        Editor {
-            original: draft.clone(),
-            draft,
-            index: Some(0),
-            error: String::new(),
-        }
-    }
     #[::core::prelude::v1::test]
     fn github_scope_and_token_are_account_scoped() {
         assert_eq!(scope("A,  b,,a  "), json!(["a", "b"]));

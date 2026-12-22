@@ -22,7 +22,7 @@ Resolve nonblocking ambiguity using repository context, dependency results and r
 
 For approval reviews whose data schema includes approved, return data.approved=false with status=blocked when fixes or improvements are required, and describe actionable feedback in summary, data or artifacts. Factory waits for every reviewer of the same work, returns their combined feedback to the author nodes, then runs the reviews again after corrections. Analysis-only nodes without an approved field complete their assigned report using their schema and may return status=succeeded with blocking findings for a downstream decision node; do not invent an approved field or GitHub action. Return status=failed for execution errors rather than content rejection. An author receiving Review feedback must correct its own deliverable in the existing workspace, considering all reviewers and the previous result; downstream reviewers decide approval again.
 
-For new PR publication, return data.publish={title,body}. Factory resolves the target from the repository's current default branch through GitHub; do not guess main or master. Legacy data.publish.base values do not override this target. An existing matching PR is reused without retargeting it.
+{{new_pr_publication_policy}}
 
 {{publication_policy}}
 

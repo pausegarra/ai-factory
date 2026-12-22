@@ -95,9 +95,11 @@ mod tests {
                 "must not call show without permission"
             );
             self.attempted.lock().unwrap().push(message.clone());
+            // Keep the fixture compatible with Rust versions before Atomic::try_update.
+            #[allow(deprecated)]
             if self
                 .failures
-                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
                 .is_ok()
             {
                 Err(())

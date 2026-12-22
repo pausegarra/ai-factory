@@ -1,6 +1,6 @@
 [package]
 name = "factory-desktop"
-version = "0.17.0"
+version = "0.18.0"
 edition = "2024"
 
 [dependencies]
@@ -16,6 +16,7 @@ auto-launch = "0.6"
 tray-icon = "0.27"
 rfd = "0.18"
 open = "5"
+url = "2"
 dirs = "6"
 chrono = "0.4"
 uuid = { version = "1", features = ["v4"] }

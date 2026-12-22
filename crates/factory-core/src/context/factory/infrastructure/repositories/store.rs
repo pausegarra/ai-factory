@@ -42,6 +42,7 @@ impl Store {
         super::agent_accounts::migrate(&db)?;
         super::issue_node_comments::migrate(&db)?;
         super::issue_work::migrate(&db)?;
+        super::azure_issue_publication::migrate(&db)?;
         let s = Self {
             db: Mutex::new(db),
             credentials,
@@ -130,6 +131,7 @@ impl Store {
             title: event.title.clone(),
             actor: event.actor.clone(),
             origin_token_profile_id: event.origin_token_profile_id.clone(),
+            azure_devops: event.azure_devops.clone(),
             url: event.url.clone(),
             status: "queued".into(),
             current_step: None,

@@ -9,6 +9,8 @@ pub(crate) struct IssueNodeCommentSnapshot {
     pub actor: String,
     #[serde(default)]
     pub origin_token_profile_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub azure_devops: Option<crate::AzureSourceIdentity>,
     pub run_attempt: u32,
     pub revision: u32,
     pub status: String,

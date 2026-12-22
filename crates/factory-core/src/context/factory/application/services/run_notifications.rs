@@ -13,7 +13,17 @@ pub(crate) fn notification_for(
         _ => return None,
     };
     // Redact before limiting length so a truncated token cannot leak its prefix.
-    let repository = visible_text(&redact(&run.repository), 101);
+    let repo = run
+        .azure_devops
+        .as_ref()
+        .map(|identity| {
+            format!(
+                "{}/{}/{}",
+                identity.organization, identity.project_name, identity.repository_name
+            )
+        })
+        .unwrap_or_else(|| run.repository.clone());
+    let repository = visible_text(&redact(&repo), 101);
     let redacted_title = visible_text(&redact(&run.title), usize::MAX);
     let safe_title = if contains_credential_marker(&redacted_title) {
         "[Title hidden]".into()
@@ -25,7 +35,11 @@ pub(crate) fn notification_for(
             title
         }
     };
-    let trigger = trigger_label(&run.trigger_id, &redact);
+    let trigger = if run.azure_devops.is_some() && run.trigger_id == "new_issue" {
+        "Work Item".into()
+    } else {
+        trigger_label(&run.trigger_id, &redact)
+    };
     let mut body = format!(
         "Trigger: {trigger} · {repository} #{} · {safe_title}",
         run.number
@@ -154,6 +168,7 @@ mod tests {
             run: crate::Run {
                 id: "run-alpha".into(),
                 origin_token_profile_id: None,
+                azure_devops: None,
                 event_id: "event".into(),
                 trigger_id: "new_issue".into(),
                 repository: "acme/repo".into(),

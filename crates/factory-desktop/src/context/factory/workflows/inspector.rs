@@ -317,7 +317,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let sources = profiles(&self.settings);
+        let sources = profiles(&self.settings, TRIGGERS[self.flow.trigger].0);
         let key = format!("{}-{}", TRIGGERS[self.flow.trigger].0, n.id);
         let name = self.input(
             format!("{key}-name"),
@@ -364,9 +364,9 @@ impl Desktop {
             },
         );
         let mut content=col().p_4().gap_4().child(field("Name",name)).child(self.agent_block(n,None,cx))
-            .child(label("GitHub token overrides").text_size(px(13.)).font_weight(FontWeight::SEMIBOLD))
+            .child(label("Source token overrides").text_size(px(13.)).font_weight(FontWeight::SEMIBOLD))
             .child(muted("Optional for this step. Each token uses the step defaults unless you choose an agent below."))
-            .when(sources.is_empty(),|d|d.child(muted("Add a GitHub Issues connector in Sources to choose a different configuration for this step.")));
+            .when(sources.is_empty(),|d|d.child(muted("Add a source connector in Sources to choose a different configuration for this step.")));
         for (id, title, _) in &sources {
             content = content.child(
                 panel()
@@ -390,7 +390,7 @@ impl Desktop {
                     .gap_2()
                     .child(label(format!("Unavailable source: {id}")))
                     .child(muted(
-                        "This override is inactive because its GitHub token source was removed.",
+                        "This override is inactive because its token source is unavailable for this workflow.",
                     ))
                     .child(button(
                         format!("remove-override-{id}"),

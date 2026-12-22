@@ -1,6 +1,6 @@
 # AI Factory
 
-Desktop app for local GitHub automation through visual workflows and CLI agents. Built with Rust and GPUI. English interface, dark theme. GitHub uses REST API tokens per account; the desktop app needs neither `gh` nor Python.
+Desktop app for local GitHub and Azure DevOps automation through visual workflows and CLI agents. Built with Rust and GPUI. English interface, dark theme. Configure credentials per account in Sources. The desktop app needs neither `gh` nor Python.
 
 ## Run locally
 
@@ -18,9 +18,9 @@ To try Antigravity, sign in once by running `agy` in a terminal, then select **A
 
 ## Set up your factory
 
-1. Add GitHub token profiles in Settings → GitHub accounts. Each token must belong to its configured login. Multiple accounts are supported; the issue author or assigned reviewer selects the account for a run.
+1. Add GitHub Issues profiles in Sources or follow [Azure DevOps Sources](#azure-devops-sources) for Azure Repos and Boards. Each GitHub token must belong to its configured login. Multiple accounts are supported; the issue author or assigned reviewer selects the account for a run.
 2. Set GitHub owners, allowed authors and allowed reviewers inside each token profile. A profile searches only its own owners with its own token. Include its GitHub login in allowed authors for issues and approval handling, or allowed reviewers for review requests. Empty owners disable discovery for that profile; an empty reviewer list skips its review request discovery.
-3. In Settings → Agents, connect one or more Codex accounts through browser OAuth, assign an account to each GitHub token profile, then save. A GitHub profile without an assigned Codex account blocks Codex nodes before CLI execution. OpenCode keeps its default CLI account and needs no assignment. Repositories are downloaded automatically from GitHub using the event actor's token. No local clone or folder mapping is required.
+3. In Settings → Agents, connect one or more Codex accounts through browser OAuth, assign an account to each source profile, then save. A profile without an assigned Codex account blocks Codex nodes before CLI execution. OpenCode keeps its default CLI account and needs no assignment. Repositories are downloaded automatically from GitHub using the event actor's token. No local clone or folder mapping is required.
 4. Edit the four Flows. Add/delete/drag nodes, connect dependencies, select Codex or OpenCode, model, effort, access, prompt and result JSON Schema. Save to apply changes to new runs.
 5. Set global concurrency and GitHub polling interval. Agents run without a duration limit and can be cancelled manually. Enable startup at login if required.
 
@@ -34,7 +34,7 @@ Permission lists are scoped to each profile, not shared across accounts. For exa
 
 Existing global permission lists migrate when settings are loaded. Owners are copied to existing profiles without guessing which organizations each token can access; review each profile's owners once after upgrading. Authors and reviewers retain only the matching profile's login, preserving the previously effective account permissions. Explicit profile lists, including empty lists, take precedence. New profiles start with empty lists. Saved settings contain only profile scopes; token credentials and workflow activation preferences are preserved.
 
-GitHub tokens are stored in macOS Keychain, Windows Credential Manager or Linux Secret Service. SQLite stores account metadata and opaque credential references. There is no plaintext fallback: unlock the system credential store if saving or reading a token fails. Linux needs a running user D-Bus session and an unlocked Secret Service provider (such as GNOME Keyring or KWallet). Each GitHub operation retrieves only its actor's credential; an unavailable profile does not disable the scheduler or unrelated accounts. Native credential reads run outside the async executor. Historical logs are withheld if required secrets cannot be loaded for redaction.
+GitHub tokens and Azure DevOps PATs are stored in macOS Keychain, Windows Credential Manager or Linux Secret Service. SQLite stores account metadata and opaque credential references. There is no plaintext fallback: unlock the system credential store if saving or reading a token fails. Linux needs a running user D-Bus session and an unlocked Secret Service provider (such as GNOME Keyring or KWallet). Each GitHub operation retrieves only its actor's credential; an unavailable profile does not disable the scheduler or unrelated accounts. Native credential reads run outside the async executor. Historical logs are withheld if required secrets cannot be loaded for redaction.
 
 On first launch after upgrading, existing plaintext tokens are written to the native store and read back before settings are replaced. A failed migration keeps the previous settings available for retry. Successful migration scrubs the live SQLite database and truncates its WAL; it cannot erase external backups or filesystem snapshots. Token rotation uses a new verified entry before switching references. Failed cleanup is queued and retried on the next save or launch. Credentials are local to the OS account and do not travel with a copied SQLite file; re-enter tokens on another machine. The engine's `Credentials` port can be supplied by a server secret manager; tests use an injected in-memory store.
 
@@ -91,9 +91,11 @@ runs first, then wait for their processes and cleanup to finish. Confirm deletio
 from run details; there is no undo.
 
 GitHub resources, other attempts, shared import archives, action receipts and
-verified PR provenance are kept. Deleting the last attempt for an event clears its
-deduplication mark, so eligible issues can run again on the next sync. While any
-attempt remains, including pending deletions, the mark prevents duplicate runs.
+verified PR provenance are kept. For GitHub events, deleting the last attempt
+clears its deduplication mark, so eligible issues can run again on the next sync.
+While any attempt remains, including pending deletions, the mark prevents duplicate
+runs. Azure DevOps retains a separate consumption record after the last attempt is
+deleted. Keep an attempt for retry and recovery (see Azure DevOps Sources).
 Pending deletions show their run ID and a **Retry deletion**
 action; restarting Factory also resumes cleanup, never the workflow. Local deletion
 does not require a GitHub token or network access.
@@ -285,3 +287,60 @@ Each compatible quota window shows an accessible remaining percentage bar and it
 OpenCode uses the experimental Console/Go usage API through a temporary private CLI process. Reported percentages keep their original meaning and are not displayed as remaining bars. If no explicit remaining percentage is available, the dialog shows a brief explanation. Historical stats are never interpreted as remaining quota. Versions without compatible API/standalone support show an explanation. An explicit absent Console session does not imply that credentials for other providers are missing.
 
 Antigravity uses `agy usage --json` to show the active CLI account’s five-hour and weekly quotas per model group. When the CLI has no scheduled reset for a window, the dialog displays the quota without a reset date.
+
+### Azure DevOps Sources
+
+In Sources, select Azure DevOps, enter the organization name and the authenticated
+user UUID from the organization's connectionData response. Add the project and
+repository UUID pairs returned by Azure Repos. Supply an organization-scoped
+PAT with a limited lifetime and rotate it in Sources when needed. Use Code
+(Read) and pull request thread permissions for PR review. The effective account
+must have access to the configured repositories. Changing organization or user
+requires a replacement PAT.
+
+PR review discovers active PRs directly assigned to the configured reviewer.
+Factory checks the actual source and target branch revisions and posts a review
+thread identifying both checked commits. Apply the Azure reviewer vote manually.
+A changed eligible head can be discovered again. A target branch change alone
+does not trigger another review of the same head. Use **Retry** on a stopped run
+while the PR remains eligible and the source head is unchanged to review it
+against the current target revision. A change to either revision during the
+attempt makes its review stale. Confirmed threads remain historical, and a
+retry of the same head can publish a separate review for the new base. Factory
+reconciles uncertain threads from earlier attempts for that head. Only forks in
+explicitly configured repositories are supported.
+
+Azure Boards is optional. Choose a target repository per project and configure
+the New issue title prefix. Work Items created by the configured user with that
+prefix and a Proposed or InProgress state category can request work. Boards
+requires Code (Read & Write) and Work Items (Read & Write), including permission
+to create branches, PRs and comments. Factory leaves merging and Work Item
+state transitions to Azure users. Azure DevOps Sources do not support the
+automatic PR approval or Release workflows.
+
+For recovery, keep at least one stopped attempt of an Azure event in Runs.
+Factory retains the consumed event identity across restarts and deletion of all
+attempts (PR review per head and reviewer, Work Item per organization and ID).
+Deleting the last attempt removes its local recovery data and does not make the
+same event eligible for discovery again. Remote branches, PRs and comments stay
+in Azure DevOps.
+
+Use **Retry** before deleting a run with incomplete publication. For a Boards
+run with staged commits, Factory resumes the saved publication, checks the
+branch and PR identities, and completes the Work Item link using the existing
+commits and receipts. The original source, credentials and workflow must still
+authorize the retry. If the default branch changes before the branch is
+published, or its history no longer contains the staged base, Factory stops
+and preserves the staged work.
+
+When a PR or comment POST has an uncertain outcome, Factory keeps a pending
+receipt and reconciles it through Azure reads. Factory respects shared
+Retry-After deadlines per organization and user across restarts. Other
+organizations and identities can continue. Automatic node
+comments resume after the deadline without consuming a delivery attempt.
+Keep the run and its recovery data while reconciliation is pending. Check the
+original PR, Work Item, or staged branch in Azure DevOps when reconciliation
+cannot establish the receipt. Restore the authorized access if needed and retry
+from the existing run to resume publication. An uncertain POST is never blindly
+repeated. If the receipt remains ambiguous, resolve the remote publication
+manually before deleting the final recoverable attempt.

@@ -7,33 +7,6 @@ mod graph;
 mod inspector;
 mod layout;
 
-const TRIGGERS: [(&str, &str, &str, &str); 4] = [
-    (
-        "new_issue",
-        "New task",
-        "Prefixed issue",
-        "Open issues whose titles start with the New issue prefix configured for their GitHub source, created by allowed authors.",
-    ),
-    (
-        "pr_approved",
-        "PR approved",
-        "PR approved",
-        "Current head approvals or OK comments merge the PR, then bump its version based on the diff.",
-    ),
-    (
-        "pr_review",
-        "Review requested",
-        "PR review",
-        "Review requests sent to your configured reviewers.",
-    ),
-    (
-        "release",
-        "Release",
-        "Release",
-        "Open issues whose trimmed title starts with the Release prefix configured for their GitHub source. Letter case matters. Created by allowed authors. Disabled by default.",
-    ),
-];
-
 #[derive(Default)]
 pub(super) struct FlowState {
     #[cfg(all(feature = "visual-tests", debug_assertions, target_os = "macos"))]
@@ -50,26 +23,19 @@ pub(super) struct FlowState {
     drag: Option<graph::Drag>,
 }
 
-fn profiles(settings: &Value) -> Vec<(String, String, bool)> {
+fn profiles(settings: &Value, trigger: &str) -> Vec<(String, String, bool)> {
     let Some(sources) = settings["source_connectors"].as_array() else {
         return vec![];
     };
     sources
         .iter()
+        .filter(|s| source_supports(s, trigger))
         .map(|s| {
-            let id = s["id"].as_str().unwrap_or_default().to_owned();
-            let account = s["account"].as_str().unwrap_or_default();
-            let name = s["label"]
-                .as_str()
-                .filter(|x| !x.is_empty())
-                .unwrap_or(account);
-            let mut title = format!("{name} (@{account})");
-            if sources.iter().any(|o| {
-                o["id"] != s["id"] && o["label"] == s["label"] && o["account"] == s["account"]
-            }) {
-                title.push_str(&format!(" ({id})"));
-            }
-            (id, title, s["has_token"] == true)
+            (
+                s["id"].as_str().unwrap_or_default().to_owned(),
+                source_label(s, sources),
+                s["has_token"] == true,
+            )
         })
         .collect()
 }
@@ -238,10 +204,14 @@ impl Desktop {
         self.save(cx);
     }
     fn activation(&self, f: &Flow, cx: &mut Context<Self>) -> Div {
-        let sources = profiles(&self.settings);
+        let sources = profiles(&self.settings, &f.id);
         let paragraph = |text: &'static str| muted(text).line_height(px(16.)).mb(px(16.));
         let explanation = "Changes take effect after saving. Applies to new runs and retries. Queued and running tasks continue. Use Cancel to stop an existing task.";
-        let empty = "Add a GitHub Issues connector in Sources. The global workflow control remains available.";
+        let empty = if matches!(f.id.as_str(), "release" | "pr_approved") {
+            "Add a GitHub Issues connector in Sources. The global workflow control remains available."
+        } else {
+            "Add a source connector in Sources. The global workflow control remains available."
+        };
         let mut controls = panel()
             .rounded(px(8.))
             .p(px(24.))
@@ -293,11 +263,13 @@ impl Desktop {
                     }),
             );
         }
-        for id in f
-            .profile_activation
-            .keys()
-            .filter(|id| !sources.iter().any(|s| &s.0 == *id))
-        {
+        for id in f.profile_activation.keys().filter(|id| {
+            !self.settings["source_connectors"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|s| s["id"].as_str() == Some(id.as_str()))
+        }) {
             let id = id.clone();
             controls = controls.child(
                 panel()
@@ -320,7 +292,7 @@ impl Desktop {
                     )),
             );
         }
-        controls.child(paragraph("Reactivating discovers work that is still eligible. Events no longer observable on GitHub are not replayed."))
+        controls.child(paragraph("Reactivating discovers work that is still eligible. Events no longer observable at the source are not replayed."))
     }
     pub(super) fn workflows(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some((_, flow)) = self.current_flow() else {
@@ -572,5 +544,47 @@ impl Desktop {
         // Keep the visual fixture independent of any installed CLI or live account.
         self.flow.fixture = true;
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::profiles;
+    use serde_json::json;
+
+    #[test]
+    fn workflow_profiles_follow_source_capabilities_and_disambiguate_accounts() {
+        let scope = json!({"project_id":"11111111-1111-4111-8111-111111111111","repository_id":"22222222-2222-4222-8222-222222222222"});
+        let account = "33333333-3333-4333-8333-333333333333";
+        let azure = json!({"id":"azure","type":"azure_devops","account":account,"label":"Team","has_token":true,"azure_devops":{"organization":"contoso","repositories":[scope]}});
+        let mut boards = azure.clone();
+        boards["id"] = json!("boards");
+        boards["azure_devops"]["boards"] = json!([scope]);
+        let settings = json!({"source_connectors":[{"id":"gh","type":"github_issues","label":"Team","account":"dev","has_token":false},azure,boards]});
+        let github = ("gh".to_owned(), "Team (@dev)".to_owned(), false);
+        for trigger in ["pr_approved", "release"] {
+            assert_eq!(profiles(&settings, trigger), vec![github.clone()]);
+        }
+        let board = (
+            "boards".to_owned(),
+            format!("Team (contoso · {account}) (boards)"),
+            true,
+        );
+        assert_eq!(
+            profiles(&settings, "new_issue"),
+            vec![github.clone(), board.clone()]
+        );
+        assert_eq!(
+            profiles(&settings, "pr_review"),
+            vec![
+                github,
+                (
+                    "azure".to_owned(),
+                    format!("Team (contoso · {account}) (azure)"),
+                    true
+                ),
+                board
+            ]
+        );
     }
 }

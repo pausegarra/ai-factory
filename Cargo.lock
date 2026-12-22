@@ -2011,6 +2011,7 @@ dependencies = [
  "jsonschema",
  "keyring",
  "libc",
+ "percent-encoding",
  "reqwest",
  "rusqlite",
  "serde",
@@ -2026,7 +2027,7 @@ dependencies = [
 
 [[package]]
 name = "factory-desktop"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "anyhow",
  "auto-launch",
@@ -2047,6 +2048,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tray-icon",
+ "url",
  "uuid",
  "winrt-notification",
 ]

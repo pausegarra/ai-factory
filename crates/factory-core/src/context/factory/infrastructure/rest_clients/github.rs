@@ -11,7 +11,7 @@ mod node_comments;
 mod polling;
 mod pr_updates;
 mod release_issues;
-mod review_markdown;
+pub(super) mod review_markdown;
 mod review_state;
 mod version_bumps;
 
@@ -540,6 +540,7 @@ fn pr_event(
 ) -> Result<TriggerEvent> {
     Ok(TriggerEvent {
         origin_token_profile_id: None,
+        azure_devops: None,
         event_id,
         trigger_id: trigger.into(),
         repository: repo.into(),

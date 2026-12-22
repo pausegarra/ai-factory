@@ -173,22 +173,6 @@ fn disabled_text(text: impl Into<SharedString>) -> Div {
         .border_color(rgb(0x3a3a38))
 }
 
-fn source_label(source: &Value, sources: &[Value]) -> String {
-    let mut name = format!(
-        "{} (@{})",
-        value_text(&source["label"]),
-        value_text(&source["account"])
-    );
-    if sources.iter().any(|s| {
-        s["id"] != source["id"]
-            && s["label"] == source["label"]
-            && s["account"] == source["account"]
-    }) {
-        name += &format!(" ({})", value_text(&source["id"]));
-    }
-    name
-}
-
 impl Desktop {
     pub(super) fn settings_page(
         &mut self,
@@ -315,7 +299,7 @@ impl Desktop {
 
     fn general(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let path = value_text(&self.snapshot["service"]["app_data_dir"]);
-        let workspace=card().child(intro(window, "folder","Temporary workspaces","Repositories are cloned automatically from GitHub for each run. No local repository setup is needed."))
+        let workspace=card().child(intro(window, "folder","Temporary workspaces","Repositories are cloned automatically from configured sources for each run. No local repository setup is needed."))
             .child(col().child(note(format!("{}/workspaces/<run-id>",path.trim_end_matches(['/', '\\']))).font_family("Menlo").line_height(px(16.))).child(note("Workspaces are deleted after success, failure, or cancellation. Logs, results, and declared artifacts are kept outside temporary workspaces.").line_height(px(16.))));
         let commands = [
             ("codex", "Codex CLI"),
@@ -358,7 +342,7 @@ impl Desktop {
             ("pr_review", "PR review concurrent tasks"),
             ("pr_approved", "PR approved concurrent tasks"),
             ("release", "Release concurrent tasks"),
-            ("poll_interval_seconds", "GitHub poll interval · seconds"),
+            ("poll_interval_seconds", "Source poll interval · seconds"),
         ]
         .chunks(2)
         {
@@ -436,7 +420,7 @@ impl Desktop {
             (
                 "issue_node_comments_enabled",
                 "Automatic issue comments",
-                "Post node results to GitHub issues for all accounts in this installation. Turning this off pauses pending comments; turning it back on resumes them.",
+                "Post node results to GitHub issues and Azure Boards Work Items for all accounts in this installation. Turning this off pauses pending comments; turning it back on resumes them.",
             ),
             (
                 "codex_yolo",

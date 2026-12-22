@@ -10,6 +10,9 @@ impl Github {
         let pending_closures = factory.store.pending_issue_closures()?;
         let mut failures = vec![];
         for profile in &settings.source_connectors {
+            if profile.kind != SourceKind::GithubIssues {
+                continue;
+            }
             let actor = &profile.account;
             let issue = profile.allows_actor("new_issue")
                 && factory.workflow_enabled_for("new_issue", &profile.id)?;
@@ -46,7 +49,7 @@ impl Github {
             }
             let api = match async {
                 let api = factory
-                    .github(&factory.store.token_for_source(&profile.id).await?)?
+                    .github(&factory.store.token_for_github_source(&profile.id).await?)?
                     .for_polling();
                 api.verify_poll_actor(actor).await?;
                 Ok::<_, anyhow::Error>(api)
