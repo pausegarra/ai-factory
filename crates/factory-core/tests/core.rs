@@ -1431,7 +1431,23 @@ async fn cancellation_during_clone_kills_git_children_before_cleanup() {
     let (dir, f) = fixture("cat >/dev/null", 4);
     let git = dir.path().join("slow-git");
     let marker = dir.path().join("git-child");
-    std::fs::write(&git, format!("#!/bin/sh\nfor arg do last=\"$arg\"; done\nmkdir -p \"$last\"\nsleep 30 &\nprintf '%s' \"$!\" > '{}'\nwait\n", marker.display())).unwrap();
+    // Publish the PID atomically so the reader cannot see an empty marker
+    // between the shell opening the output file and writing the child PID.
+    std::fs::write(
+        &git,
+        format!(
+            r#"#!/bin/sh
+for arg do last="$arg"; done
+mkdir -p "$last"
+sleep 30 &
+printf '%s' "$!" > '{0}.tmp'
+mv '{0}.tmp' '{0}'
+wait
+"#,
+            marker.display()
+        ),
+    )
+    .unwrap();
     std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut settings = f.settings().unwrap();
     settings.commands.git = git.to_string_lossy().into();

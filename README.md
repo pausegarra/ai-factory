@@ -1,26 +1,26 @@
 # AI Factory
 
-Desktop app for local GitHub automation through visual workflows and CLI agents. Built with Tauri 2, Rust, React, React Flow and Tailwind CSS. English interface, dark theme. GitHub uses REST API tokens per account; the desktop app needs neither `gh` nor Python.
+Desktop app for local GitHub and Azure DevOps automation through visual workflows and CLI agents. Built with Rust and GPUI. English interface, dark theme. Configure credentials per account in Sources. The desktop app needs neither `gh` nor Python.
 
 ## Run locally
 
-Install Node.js 22.12+, Rust 1.93.1+, Git and the [native Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). Install the CLI for the agents you use. Connect Codex accounts in Settings → Agents. Authenticate OpenCode and Antigravity through their own CLIs.
+Install stable Rust, Git and the CLI for each agent you use. This workspace has been built with Rust 1.100.1. On macOS install Xcode Command Line Tools. The app compiles Metal shaders at runtime. See [.ci/ubuntu-build.Dockerfile](.ci/ubuntu-build.Dockerfile) for Ubuntu build dependencies. Connect Codex in Settings → Agents and authenticate OpenCode and Antigravity through their own CLIs.
 
 ```sh
-npm ci
-npm --prefix desktop ci
-npm run dev
+cargo run --locked -p factory-desktop
 ```
 
-`npm run dev` starts the native app and Rust engine. `npm --prefix desktop run dev` starts an explicit browser preview without a backend. Commands can be configured as absolute executable paths when your desktop session has a limited PATH.
+Quit the previous application before upgrading. The app uses the same local data directory, database, account homes and system credential store. On macOS, ⌘W and the red close button hide the window while the engine keeps working. Reopen from the Dock or the status menu. The app remembers the window size, position and display on quit. If the previous display is unavailable, the window opens centered on the primary display. ⌘Q and **Quit AI Factory** stop the engine and wait for cleanup. For a separate debug profile use `AI_FACTORY_DATA_DIR="$(mktemp -d)" cargo run --locked -p factory-desktop`.
+
+Commands can be configured as absolute executable paths when your desktop session has a limited PATH.
 
 To try Antigravity, sign in once by running `agy` in a terminal, then select **Antigravity** on a workflow step. The default executable is `agy`, configurable under **Settings → General → Agents and tools**. Factory uses the CLI's active account and lists the models returned by `agy models`. The integration requires a CLI with session settings and structured streaming output, verified with 1.5.18. Use a test repository for a first run. For direct Release publication, choose Codex or OpenCode.
 
 ## Set up your factory
 
-1. Add GitHub token profiles in Settings → GitHub accounts. Each token must belong to its configured login. Multiple accounts are supported; the issue author or assigned reviewer selects the account for a run.
+1. Add GitHub Issues profiles in Sources or follow [Azure DevOps Sources](#azure-devops-sources) for Azure Repos and Boards. Each GitHub token must belong to its configured login. Multiple accounts are supported; the issue author or assigned reviewer selects the account for a run.
 2. Set GitHub owners, allowed authors and allowed reviewers inside each token profile. A profile searches only its own owners with its own token. Include its GitHub login in allowed authors for issues and approval handling, or allowed reviewers for review requests. Empty owners disable discovery for that profile; an empty reviewer list skips its review request discovery.
-3. In Settings → Agents, connect one or more Codex accounts through browser OAuth, assign an account to each GitHub token profile, then save. A GitHub profile without an assigned Codex account blocks Codex nodes before CLI execution. OpenCode keeps its default CLI account and needs no assignment. Repositories are downloaded automatically from GitHub using the event actor's token. No local clone or folder mapping is required.
+3. In Settings → Agents, connect one or more Codex accounts through browser OAuth, assign an account to each source profile, then save. A profile without an assigned Codex account blocks Codex nodes before CLI execution. OpenCode keeps its default CLI account and needs no assignment. Repositories are downloaded automatically from GitHub using the event actor's token. No local clone or folder mapping is required.
 4. Edit the four Flows. Add/delete/drag nodes, connect dependencies, select Codex or OpenCode, model, effort, access, prompt and result JSON Schema. Save to apply changes to new runs.
 5. Set global concurrency and GitHub polling interval. Agents run without a duration limit and can be cancelled manually. Enable startup at login if required.
 
@@ -34,7 +34,7 @@ Permission lists are scoped to each profile, not shared across accounts. For exa
 
 Existing global permission lists migrate when settings are loaded. Owners are copied to existing profiles without guessing which organizations each token can access; review each profile's owners once after upgrading. Authors and reviewers retain only the matching profile's login, preserving the previously effective account permissions. Explicit profile lists, including empty lists, take precedence. New profiles start with empty lists. Saved settings contain only profile scopes; token credentials and workflow activation preferences are preserved.
 
-GitHub tokens are stored in macOS Keychain, Windows Credential Manager or Linux Secret Service. SQLite stores account metadata and opaque credential references. There is no plaintext fallback: unlock the system credential store if saving or reading a token fails. Linux needs a running user D-Bus session and an unlocked Secret Service provider (such as GNOME Keyring or KWallet). Each GitHub operation retrieves only its actor's credential; an unavailable profile does not disable the scheduler or unrelated accounts. Native credential reads run outside the async executor. Historical logs are withheld if required secrets cannot be loaded for redaction.
+GitHub tokens and Azure DevOps PATs are stored in macOS Keychain, Windows Credential Manager or Linux Secret Service. SQLite stores account metadata and opaque credential references. There is no plaintext fallback: unlock the system credential store if saving or reading a token fails. Linux needs a running user D-Bus session and an unlocked Secret Service provider (such as GNOME Keyring or KWallet). Each GitHub operation retrieves only its actor's credential; an unavailable profile does not disable the scheduler or unrelated accounts. Native credential reads run outside the async executor. Historical logs are withheld if required secrets cannot be loaded for redaction.
 
 On first launch after upgrading, existing plaintext tokens are written to the native store and read back before settings are replaced. A failed migration keeps the previous settings available for retry. Successful migration scrubs the live SQLite database and truncates its WAL; it cannot erase external backups or filesystem snapshots. Token rotation uses a new verified entry before switching references. Failed cleanup is queued and retried on the next save or launch. Credentials are local to the OS account and do not travel with a copied SQLite file; re-enter tokens on another machine. The engine's `Credentials` port can be supplied by a server secret manager; tests use an injected in-memory store.
 
@@ -77,7 +77,7 @@ History, session logs, structured results and project memory stay outside tempor
 
 ## Live operations
 
-Overview and Runs show queued, active and historical tasks. Run details include step states, session identity, results and live logs, with cancel/retry actions. Rust emits Tauri events for creation, lifecycle changes and output. The UI subscribes before reading its initial snapshot and repeats reads if events arrive during a request. Event lag forces resynchronization.
+Overview and Runs show queued, active and historical tasks. Run details include step states, session identity, results and live logs, with cancel/retry actions. The Rust engine emits local events for creation, lifecycle changes and output. The UI subscribes before reading its initial snapshot and repeats reads if events arrive during a request. Event lag forces resynchronization.
 
 Need attention counts events with an unresolved failed, interrupted or blocked
 attempt. A later successful attempt of the same event clears its contribution;
@@ -257,30 +257,26 @@ The previous daemon and its Python dependencies have been removed. The importer 
 ## Check and build
 
 ```sh
-npm --prefix desktop test
-npm --prefix desktop run build
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all -- --check
-npm run build
+cargo build --release --locked -p factory-desktop
 ```
 
-Build installers locally on native hosts: Windows x64 NSIS, macOS Apple Silicon app/DMG, and Ubuntu x64 deb/AppImage. Local bundles live under `target/release/bundle`, or `target/<target>/release/bundle` for an explicit target. Public signed distribution requires your own signing credentials.
+Build packages on their native hosts. On macOS run `bash .ci/package-macos.sh` for the ad hoc signed app and DMG or pass `--app-only`. On Windows run `makensis .ci\package-windows.nsi` after building the release executable. On Ubuntu run `bash .ci/package-linux.sh` for the deb or pass `--appimage` with appimagetool installed. Linux notifications use notify-send. Packages require the native graphics stack and Git. Public distribution requires separate signing.
 
-The [Ubuntu Dockerfile](.ci/ubuntu-build.Dockerfile) prepares a reproducible Ubuntu 22.04 x64 build host for Docker-based verification from macOS. Engine tests use local HTTP fixtures and fake agent CLI processes; they do not publish to GitHub.
+Run `bash .ci/test-window-size-macos.sh` to resize and move the window, hide and restore it, then verify both its position and content size across two relaunches in an isolated profile.
 
-
-For Docker verification on Apple Silicon with Docker's Rosetta support enabled:
+For native visual checks on macOS, run the following from a logged-in desktop session. The debug test uses a new directory per viewport, captures each view and exercises the editor, connector dialogs, window restoration and keyboard shortcuts. The screenshots are saved in the printed directories.
 
 ```sh
-docker build --platform linux/amd64 -f .ci/ubuntu-build.Dockerfile -t ai-factory-ubuntu-build:22.04 .
-docker run --rm --init --platform linux/amd64 \
-  -e AI_FACTORY_DOCKER_ROSETTA=1 \
-  -v "$PWD:/source:ro" -v ai-factory-ubuntu-work:/work \
-  ai-factory-ubuntu-build:22.04 bash /source/.ci/verify-ubuntu.sh
+cargo build --locked -p factory-desktop --features visual-tests
+for width in 1000 1440 1600; do
+  dir=$(mktemp -d)
+  echo "$dir"
+  AI_FACTORY_DATA_DIR="$dir" AI_FACTORY_TEST_WIDTH="$width" target/debug/factory-desktop --visual-tests || exit 1
+done
 ```
-
-The opt-in flag lets the verifier normalize three ELF padding bytes in the downloaded AppImage build helper if Rosetta rejects its AppImage marker. It retries packaging only after a confirmed linuxdeploy failure. Application code and generated installers are not patched by this workaround. Native x64 Linux hosts do not need the flag.
 
 ### Agent usage
 

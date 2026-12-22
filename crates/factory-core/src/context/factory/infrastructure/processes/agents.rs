@@ -1147,6 +1147,9 @@ async fn execute_node(
         external.insert("*".into(), json!("deny"));
         external.insert(format!("{}/**", memory.display()), json!("allow"));
         permissions["external_directory"] = Value::Object(external);
+        // Keep the original OpenCode rule order even when a workspace dependency
+        // enables serde_json's preserve_order feature.
+        permissions.sort_all_objects();
         let system = format!("You execute one assigned AI Factory workflow node. Complete the assigned role with the permitted tools. This contract governs final response formatting; write Markdown deliverables to files and declare their artifacts instead of returning prose.\n\n{}\n\n{contract}", standing_instructions);
         cmd.env("OPENCODE_CONFIG_CONTENT",json!({"permission":permissions,"agent":{"ai-factory":{"mode":"primary","permission":permissions,"prompt":system}}}).to_string());
     }
