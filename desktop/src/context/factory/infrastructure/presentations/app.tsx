@@ -323,7 +323,7 @@ export function App() {
                   : main.current;
               }}
             >
-              {noticeText("GitHub sync failed.", syncFailure.detail)}
+              {noticeText("Source sync failed.", syncFailure.detail)}
             </Notice>
           )}
           {serviceDetail && (

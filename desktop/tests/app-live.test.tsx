@@ -140,7 +140,7 @@ it("requires token and owners on the same profile for setup readiness", () => {
     ],
   }} onPage={() => {}} onRun={() => {}} />);
   expect(screen.getByRole("heading", { name: "Set up your first production line" })).toBeTruthy();
-  expect(screen.getByText("Owners and permissions").className).not.toContain("done");
+  expect(screen.getByText("Access and scope").className).not.toContain("done");
 });
 it("shows a newly enqueued run from an event without refresh or polling", async () => {
   vi.mocked(factoryApi.settings).mockResolvedValue(settings);
@@ -254,7 +254,7 @@ it("roundtrips workflow activation through Settings saves without changing other
   });
   await screen.findByText("Workflow saved. New tasks will use this version.");
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-  fireEvent.change(screen.getByLabelText("GitHub poll interval · seconds"), { target: { value:"30" } });
+  fireEvent.change(screen.getByLabelText("Source poll interval · seconds"), { target: { value:"30" } });
   // The notice can render before onDirtyChange's effect updates App. Flush the
   // async save and its effect cascade before issuing the next navigation event.
   await act(async () => {

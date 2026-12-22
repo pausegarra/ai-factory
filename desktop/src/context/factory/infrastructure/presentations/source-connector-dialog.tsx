@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { DEFAULT_ISSUE_TITLE_PREFIX, DEFAULT_RELEASE_ISSUE_TITLE_PREFIX, type SourceConnector } from "../../domain/types";
-import { isInvalidSourceTitlePrefix, parseSourceScope, validateSourceConnectors, type SourceScopeField } from "../../domain/source-connectors";
+import { azureScopeKey, normalizeAzureSource, isInvalidSourceTitlePrefix, parseSourceScope, validateSourceConnectors, type SourceScopeField } from "../../domain/source-connectors";
 import { Field, Notice } from "./ui";
 
 type SourceConnectorDialogProps = {
@@ -69,9 +69,9 @@ export function SourceConnectorDialog({id, connector: c, mode, attempted, busy, 
       {errors.length > 0 && <Notice>{errors.join(" ")}</Notice>}
       <fieldset className="notifications-connector-content" disabled={busy}>
         <div className="form-grid">
-          <Field label="Connector type"><select defaultValue="github_issues" disabled><option value="github_issues">GitHub Issues</option></select></Field>
+          <Field label="Connector type"><select value={c.type} disabled><option value="github_issues">GitHub Issues</option><option value="azure_devops">Azure DevOps</option></select></Field>
           <Field label="Name"><input value={c.label} aria-invalid={attempted && !c.label.trim()} onChange={e => onChange({label:e.target.value})} /></Field>
-          <div className="source-account-fields">
+          {c.type === "azure_devops" ? <AzureFields source={c} onChange={onChange} /> : <div className="source-account-fields">
             <Field label="GitHub account"><input value={c.account} autoCapitalize="none" spellCheck={false} aria-invalid={attempted && !c.account.trim()} onChange={e => onChange({account:e.target.value, has_token:false})} /></Field>
             <label className="checkbox-label source-review-scope">
               <input type="checkbox" checked={c.review_all_open_pull_requests ?? false}
@@ -86,11 +86,11 @@ export function SourceConnectorDialog({id, connector: c, mode, attempted, busy, 
               field="pull_request_authors" label="Allowed PR authors" source={c} onChange={onChange}
               hint="Separate GitHub logins with commas. Empty includes all authors in configured owners. Applies only when reviewing all open PRs."
             />}
-          </div>
-          <Field label="API token" hint="Leave blank to keep a configured token."><input type="password" autoComplete="new-password" spellCheck={false} value={c.token ?? ""} aria-invalid={attempted && !c.has_token && !c.token?.trim()} onChange={e => onChange({token:e.target.value})} /></Field>
+          </div>}
+          <Field label={c.type === "azure_devops" ? "PAT" : "API token"} hint="Leave blank to keep a configured token."><input type="password" autoComplete="new-password" spellCheck={false} value={c.token ?? ""} aria-invalid={attempted && !c.has_token && !c.token?.trim()} onChange={e => onChange({token:e.target.value})} /></Field>
         </div>
         <p>{c.has_token ? "Token configured" : "Token not configured"}</p>
-        <div className="form-grid">
+        {c.type === "github_issues" && <><div className="form-grid">
           {([ ["owners", "GitHub owners"], ["authors", "Allowed authors"], ["reviewers", "Allowed reviewers"] ] as const).map(([field,label]) => <SourceScopeInput key={field} field={field} label={label} source={c} onChange={onChange} />)}
         </div>
         <div className="form-grid">
@@ -107,7 +107,7 @@ export function SourceConnectorDialog({id, connector: c, mode, attempted, busy, 
                 onChange={e => onChange({[field]: e.target.value})} />
             </Field>;
           })}
-        </div>
+        </div></>}
       </fieldset>
       <div className="notifications-connector-actions" role="group" aria-label="Connector actions">
         {onRemove && <button type="button" className="button button-secondary" disabled={busy} onClick={onRemove} aria-label={`Remove connector ${c.label || "Connector"}`}>Remove connector</button>}
@@ -128,4 +128,30 @@ function SourceScopeInput({field, label, source, onChange, hint = "Separate GitH
     if (JSON.stringify(parseSourceScope(text)) !== JSON.stringify(values)) setText(values.join(", "));
   }, [source[field]]);
   return <Field label={label} hint={hint}><input value={text} autoCapitalize="none" spellCheck={false} onChange={e => {setText(e.target.value); onChange({[field]:parseSourceScope(e.target.value)});}} /></Field>;
+}
+
+function AzureFields({source, onChange}: {source:SourceConnector; onChange:(patch:Partial<SourceConnector>)=>void}) {
+  const config = source.azure_devops ?? {organization:"",repositories:[],boards:[]};
+  const boards = config.boards ?? [];
+  const canonical = normalizeAzureSource(source).azure_devops ?? config;
+  const canonicalBoards = canonical.boards ?? [];
+  const updateRepositories = (repositories: typeof config.repositories) => onChange({azure_devops:{...config,repositories,
+    boards:boards.filter(board => repositories.some(scope => azureScopeKey(scope) === azureScopeKey(board)))}});
+  return <div className="source-account-fields">
+    <Field label="Organization"><input value={config.organization} onChange={e => onChange({azure_devops:{...config,organization:e.target.value},has_token:false})} /></Field>
+    <Field label="User ID"><input value={source.account} onChange={e => onChange({account:e.target.value,has_token:false})} /></Field>
+    {config.repositories.map((scope,index) => <div key={index} className="form-grid">
+      <Field label="Project ID"><input value={scope.project_id} onChange={e => updateRepositories(config.repositories.map((item,i) => i === index ? {...item,project_id:e.target.value} : item))} /></Field>
+      <Field label="Repository ID"><input value={scope.repository_id} onChange={e => updateRepositories(config.repositories.map((item,i) => i === index ? {...item,repository_id:e.target.value} : item))} /></Field>
+      <button type="button" className="button button-secondary" onClick={() => updateRepositories(config.repositories.filter((_,i) => i !== index))}>Remove repository</button>
+    </div>)}
+    <button type="button" className="button button-secondary" onClick={() => updateRepositories([...config.repositories,{project_id:"",repository_id:""}])}>Add repository</button>
+    {[...new Set(canonical.repositories.map(scope => scope.project_id).filter(Boolean))].map(project => <Field key={project} label="Boards target repository" hint={project}>
+      <select value={canonicalBoards.find(board => board.project_id === project)?.repository_id ?? ""} onChange={e => onChange({azure_devops:{...config,boards:[...canonicalBoards.filter(board => board.project_id !== project),...canonical.repositories.filter(scope => scope.project_id === project && scope.repository_id === e.target.value)]}})}>
+        <option value="">None (PR reviews only)</option>
+        {canonical.repositories.filter(scope => scope.project_id === project && scope.repository_id).map(scope => <option key={scope.repository_id} value={scope.repository_id}>{scope.repository_id}</option>)}
+      </select>
+    </Field>)}
+    {boards.length > 0 && <Field label="New issue title prefix"><input value={source.issue_title_prefix ?? DEFAULT_ISSUE_TITLE_PREFIX} onChange={e => onChange({issue_title_prefix:e.target.value})} /></Field>}
+  </div>;
 }

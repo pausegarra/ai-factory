@@ -1,4 +1,4 @@
-import { sourceLabel } from "../../domain/source-connectors";
+import { sourceLabel, sourceSupportsTrigger } from "../../domain/source-connectors";
 import type { Flow, SourceConnector } from "../../domain/types";
 import { activationStatus, profilePreference } from "../../domain/rules";
 
@@ -19,8 +19,8 @@ export function WorkflowActivationFields({ flow, sources, onChange }: {
       </label>
       <h2>Source connectors</h2>
       <p>Changes take effect after saving. Applies to new runs and retries. Queued and running tasks continue. Use Cancel to stop an existing task.</p>
-      {!sources.length && <p>Add a GitHub Issues connector in Sources. The global workflow control remains available.</p>}
-      {sources.map((source) => (
+      {!sources.length && <p>Add {flow.id === "pr_approved" || flow.id === "release" ? "a GitHub Issues" : "a source"} connector in Sources. The global workflow control remains available.</p>}
+      {sources.filter(source => sourceSupportsTrigger(source, flow.id)).map((source) => (
         <fieldset key={source.id} aria-label={`Activation for ${flow.id}: ${sourceLabel(source, sources)}`}>
           <legend>{sourceLabel(source, sources)}</legend>
           <label className="checkbox-label">
@@ -48,7 +48,7 @@ export function WorkflowActivationFields({ flow, sources, onChange }: {
             }}>Remove preference</button>
         </fieldset>
       ))}
-      <p>Reactivating discovers work that is still eligible. Events no longer observable on GitHub are not replayed.</p>
+      <p>Reactivating discovers work that is still eligible. Events no longer observable at the source are not replayed.</p>
     </section>
   );
 }

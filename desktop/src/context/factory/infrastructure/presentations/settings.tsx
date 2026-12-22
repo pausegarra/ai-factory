@@ -230,7 +230,7 @@ export function SettingsPage({
             <div>
               <h2>Temporary workspaces</h2>
               <p>
-                Repositories are cloned automatically from GitHub for each run.
+                Repositories are cloned automatically from configured sources for each run.
                 No local repository setup is needed.
               </p>
             </div>
@@ -340,7 +340,7 @@ export function SettingsPage({
               </div>
             ))}
             <Field
-              label="GitHub poll interval · seconds"
+              label="Source poll interval · seconds"
               hint="Time between event checks."
             >
               <input
@@ -359,7 +359,7 @@ export function SettingsPage({
               checked={draft.issue_node_comments_enabled ?? true}
               onChange={(checked) => update({ issue_node_comments_enabled: checked })}
               label="Automatic issue comments"
-              description="Post node results to GitHub issues for all accounts in this installation. Turning this off pauses pending comments; turning it back on resumes them."
+              description="Post node results to GitHub issues and Azure Boards Work Items for all accounts in this installation. Turning this off pauses pending comments; turning it back on resumes them."
             />
           </div>
           <div className="startup-setting">

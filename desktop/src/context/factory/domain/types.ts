@@ -44,8 +44,24 @@ export interface Flow {
   max_parallel?: number;
   nodes: FlowNode[];
 }
+export interface AzureRepositoryScope {
+  project_id: string;
+  repository_id: string;
+}
+export interface AzureDevOpsConfig {
+  organization: string;
+  repositories: AzureRepositoryScope[];
+  boards?: AzureRepositoryScope[];
+}
+export interface AzureSourceIdentity extends AzureRepositoryScope {
+  organization: string;
+  project_name: string;
+  repository_name: string;
+  actor_id: string;
+}
 export interface SourceConnector {
-  type: "github_issues";
+  type: "github_issues" | "azure_devops";
+  azure_devops?: AzureDevOpsConfig;
   id: string;
   label: string;
   account: string;
@@ -95,7 +111,7 @@ export const TRIGGERS: Record<
     label: "New task",
     short: "Prefixed issue",
     description:
-      "Open issues whose titles start with the New issue prefix configured for their GitHub source, created by allowed authors.",
+      "Open GitHub issues from allowed authors and Azure Boards Work Items from the configured creator, whose titles start with the New issue prefix for their source.",
   },
   pr_approved: {
     label: "PR approved",
@@ -115,6 +131,7 @@ export const TRIGGERS: Record<
   },
 };
 export interface Run {
+  azure_devops?: AzureSourceIdentity | null;
   origin_token_profile_id?: string | null;
   id: string;
   event_id: string;
@@ -145,6 +162,8 @@ export interface NodeRun {
   session_id: string | null;
 }
 export interface RunDetail {
+  azure_review_snapshot?: {head_sha:string; base_sha:string; source_repository:string; source_ref:string; target_repository:string; target_ref:string} | null;
+  azure_published_pr?: {number:number;url:string;head_sha:string;linked:boolean} | null;
   run: Run;
   event: unknown;
   flow: Flow;

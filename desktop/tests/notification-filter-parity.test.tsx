@@ -190,3 +190,20 @@ it("persists only the edited Release filter and leaves explicit older selections
   openConnector("Older selection");
   expect(checked(screen.getByRole("checkbox", {name:"Release"}))).toBe(true);
 });
+
+it("uses provider-neutral validation for an Azure-only source", () => {
+  const c = newGoogleChatConnector("azure-chat");
+  c.enabled = true;
+  c.config.has_webhook_url = true;
+  c.config.triggers = [];
+  c.config.token_profile_ids = [];
+  const azure = {...profile, type:"azure_devops" as const};
+  const sourceSettings = {...noticeSettings(),source_connectors:[azure],notification_connectors:[c]};
+  render(<NotificationsPage settings={sourceSettings} onSave={vi.fn()} />);
+  openConnector(c.label);
+  fireEvent.change(screen.getByLabelText("Name"),{target:{value:"Azure alerts"}});
+  applyConnector();
+  fireEvent.click(screen.getByRole("button",{name:"Save changes"}));
+  const group = screen.getByRole("group",{name:"Workflow triggers"});
+  expect(document.getElementById(group.getAttribute("aria-describedby")!)?.textContent).toBe("Select at least one workflow trigger.");
+});

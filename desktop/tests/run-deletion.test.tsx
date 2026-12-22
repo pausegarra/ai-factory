@@ -39,3 +39,14 @@ it("blocks cancellation and duplicate submission while busy", () => {
   fireEvent.click(screen.getByRole("button", { name: "Deleting…" }));
   expect(cancel).not.toHaveBeenCalled(); expect(confirm).not.toHaveBeenCalled();
 });
+it("explains permanent Azure consumption and displays the repository name", () => {
+  const azure = {...run, repository:"azure.devops.contoso/project.repo",
+    azure_devops:{organization:"contoso",project_id:"project",repository_id:"repo",project_name:"Project",repository_name:"Repo",actor_id:"actor"}};
+  render(<DeleteRunDialog run={azure} busy={false} onCancel={() => {}} onConfirm={() => {}} />);
+  const dialog = screen.getByRole("alertdialog");
+  expect(dialog.textContent).toContain("contoso/Project/Repo");
+  expect(dialog.textContent).toContain("Azure DevOps");
+  expect(dialog.textContent).toContain("Retry before deleting the last recoverable attempt");
+  expect(dialog.textContent).not.toContain("can run again on the next sync");
+  expect(dialog.textContent).not.toContain(azure.repository);
+});

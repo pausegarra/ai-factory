@@ -254,7 +254,7 @@ it("preserves unrelated drafts when account removal finishes after switching tab
   await screen.findByText("person@example.com");
   fireEvent.click(screen.getByRole("button", { name: "Remove account Work Codex" }));
   fireEvent.click(screen.getByRole("tab", { name:"General" }));
-  fireEvent.change(screen.getByLabelText("GitHub poll interval · seconds"), { target: { value:"30" } });
+  fireEvent.change(screen.getByLabelText("Source poll interval · seconds"), { target: { value:"30" } });
   expect((screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled).toBe(true);
   await act(async () => finish());
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
@@ -274,4 +274,17 @@ it("opens initiated sign-in even if the user switches tabs before OAuth starts",
   fireEvent.click(screen.getByRole("tab", { name: "General" }));
   await act(async () => finish({ account: account("pending", "pending"), auth_url: "https://auth.example.test" }));
   expect(factoryApi.openCodexLogin).toHaveBeenCalledWith("pending");
+});
+
+it("describes the global automatic comment preference for both providers", () => {
+  const initial = settings();
+  initial.source_connectors.push({id:"azure",label:"Azure",type:"azure_devops",account:"33333333-3333-4333-8333-333333333333",has_token:true,owners:[],authors:[],reviewers:[],azure_devops:{organization:"contoso",repositories:[{project_id:"11111111-1111-4111-8111-111111111111",repository_id:"22222222-2222-4222-8222-222222222222"}],boards:[]}});
+  render(<SettingsPage settings={initial} onSave={vi.fn()} appDir="/app" />);
+  expect(screen.getByText(/GitHub issues and Azure Boards Work Items.*pauses pending comments.*resumes them/)).toBeTruthy();
+});
+
+it("offers neutral Codex assignment guidance before a source is configured", async () => {
+  render(<SettingsPage settings={{...settings(),source_connectors:[]}} onSave={vi.fn()} appDir="/app" />);
+  agents();
+  expect(await screen.findByText("Add a source connector in Sources to assign Codex accounts.")).toBeTruthy();
 });

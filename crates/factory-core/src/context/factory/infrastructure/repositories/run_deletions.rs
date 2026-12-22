@@ -37,13 +37,44 @@ pub(super) fn detail_db(db: &Connection, id: &str) -> Result<RunDetail> {
         .query_map([id], |r| r.get::<_, String>(0))?
         .map(|r| Ok(serde_json::from_str(&r?)?))
         .collect::<Result<Vec<_>>>()?;
-    Ok(RunDetail {
+    let mut detail = RunDetail {
         run: serde_json::from_str(&row.0)?,
         event: serde_json::from_str(&row.1)?,
         flow: serde_json::from_str(&row.2)?,
         nodes,
         issue_work: None,
-    })
+        azure_review_snapshot: None,
+        azure_published_pr: None,
+    };
+    if let Some(identity) = &detail.event.azure_devops {
+        let snapshot: Option<String> = db
+            .query_row(
+                "SELECT json FROM observations WHERE key=?1",
+                [format!("azure-review-snapshot:{id}")],
+                |r| r.get(0),
+            )
+            .optional()?;
+        detail.azure_review_snapshot =
+            snapshot.map(|raw| serde_json::from_str(&raw)).transpose()?;
+        if let Some(stage) = super::azure_issue_publication::read(db, &detail.event)? {
+            use super::azure_issue_publication::AzureIssuePublicationState;
+            let (number, linked) = match stage.state {
+                AzureIssuePublicationState::PrConfirmed { number } => (number, false),
+                AzureIssuePublicationState::Linked { number } => (number, true),
+                _ => return Ok(detail),
+            };
+            detail.azure_published_pr = Some(AzurePublishedPr {
+                number,
+                url: match stage.pr_url {
+                    Some(url) => url,
+                    None => identity.web_url(number, "pr_review")?,
+                },
+                head_sha: stage.head_sha,
+                linked,
+            });
+        }
+    }
+    Ok(detail)
 }
 
 fn record(db: &Connection, id: &str) -> Result<Option<DeletionRecord>> {
@@ -194,7 +225,15 @@ impl Store {
         tx.execute("DELETE FROM issue_node_comments WHERE run_id=?1", [id])?;
         tx.execute("DELETE FROM nodes WHERE run_id=?1", [id])?;
         tx.execute("DELETE FROM observations WHERE key IN (?1,?2,?3,?4,?5,?6,?9,?10,?11) OR substr(key,1,length(?7))=?7 OR substr(key,1,length(?8))=?8",params![format!("identity:{id}"),format!("pr-workspace:{id}"),format!("pr-update:{id}"),format!("pr-merge:{id}"),format!("release-workspace:{id}"),format!("pr-release:{id}"),format!("review-feedback:{id}:"),format!("review-history:{id}:"),format!("version-workspace:{id}"),format!("pr-version:{id}"),format!("release-issue-close:{id}")])?;
+        tx.execute(
+            "DELETE FROM observations WHERE key IN (?1,?2)",
+            params![
+                format!("azure-review-snapshot:{id}"),
+                format!("azure-issue-workspace:{id}")
+            ],
+        )?;
         tx.execute("DELETE FROM runs WHERE id=?1", [id])?;
+        super::azure_issue_publication::purge_unowned(&tx, &event_id)?;
         super::issue_work::purge_unowned(&tx, &event_id)?;
         // Keep the event consumed while any attempt still owns it, including
         // attempts whose cleanup is pending. Release it with the last deletion.

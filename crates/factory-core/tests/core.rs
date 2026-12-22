@@ -507,6 +507,8 @@ fn fixture(script: &str, limit: usize) -> (FixtureDir, std::sync::Arc<Factory>) 
                         issue["state_reason"] = input["state_reason"].clone();
                     }
                 }
+                // Keep the fixture compatible with Rust versions before Atomic::try_update.
+                #[allow(deprecated)]
                 if method == "GET"
                     && issue["state"] == "closed"
                     && confirmation_failures
@@ -743,6 +745,58 @@ printf '%s' '{"status":"succeeded","summary":"done","artifacts":[],"data":{}}' >
     );
     assert!(dir.path().join("source/.git").exists());
 }
+#[tokio::test]
+#[cfg(unix)]
+async fn github_issue_agent_keeps_publication_contract() {
+    let (dir, factory) = fixture(
+        r#"cat > "${AI_FACTORY_RESULT_PATH%.result.json}.stdin.txt"
+printf '%s' '{"status":"succeeded","summary":"done","artifacts":[],"data":{}}' > "$AI_FACTORY_RESULT_PATH""#,
+        1,
+    );
+    let mut settings = factory.settings().unwrap();
+    let flow = settings
+        .flows
+        .iter_mut()
+        .find(|flow| flow.id == "new_issue")
+        .unwrap();
+    let mut node = Settings::default()
+        .flows
+        .into_iter()
+        .find(|flow| flow.id == "new_issue")
+        .unwrap()
+        .nodes
+        .into_iter()
+        .find(|node| node.id == "publish")
+        .unwrap();
+    node.agent = "opencode".into();
+    node.depends_on.clear();
+    node.prompt.push_str(" Preserve this custom instruction.");
+    flow.nodes = vec![node];
+    factory.save_settings(settings).unwrap();
+    let id = factory
+        .enqueue(common::from_source(
+            TriggerEvent::issue("acme/repo", 41, "[AI] publish", "alice", ""),
+            "alice",
+        ))
+        .unwrap()
+        .unwrap();
+    factory.start();
+    let detail = terminal(&factory, &id).await;
+    factory.shutdown().await;
+    assert_eq!(detail.run.status, "succeeded", "{:?}", detail.nodes);
+    let prompt = std::fs::read_to_string(
+        dir.path()
+            .join("data/sessions")
+            .join(id)
+            .join("publish.stdin.txt"),
+    )
+    .unwrap();
+    assert!(prompt.contains("body must include Closes #<issue number>"));
+    assert!(prompt.contains("current default branch through GitHub"));
+    assert!(prompt.contains("Preserve this custom instruction."));
+    assert!(!prompt.contains("Closes #<issue number> is optional"));
+}
+
 #[tokio::test]
 #[cfg(unix)]
 async fn every_agent_role_receives_unattended_instructions_and_noninteractive_launch() {

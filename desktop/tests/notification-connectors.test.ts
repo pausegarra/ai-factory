@@ -136,3 +136,15 @@ it.each([newTelegramConnector,newGoogleChatConnector])("includes Release in new 
   const existing={...c,config:{...c.config,triggers:["new_issue"]}};
   expect(cleanNotificationConnectors([existing])[0].config.triggers).toEqual(["new_issue"]);
 });
+
+it("validates Azure notification filters without GitHub-specific messages", () => {
+  const c = newGoogleChatConnector("azure-chat");
+  c.enabled = true;
+  c.config.has_webhook_url = true;
+  c.config.triggers = [];
+  const azure = {...filterProfiles[0], type:"azure_devops" as const};
+  expect(validateNotificationConnectors([c],[azure])).toEqual([
+    "Connector 1: Select at least one workflow trigger.",
+    "Connector 1: Select available source connectors.",
+  ]);
+});

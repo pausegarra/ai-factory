@@ -68,3 +68,33 @@ it("rejects malformed PR author fields and invalid GitHub logins", () => {
     expect(validateSourceConnectors([invalid]).join(" ")).toContain("pull_request_authors");
   }
 });
+
+it("creates and validates Azure DevOps sources independently", async () => {
+  const {newAzureDevOpsSource, sourceSupportsTrigger, validateSourceConnectors, sameSourceCredential} = await import("../src/context/factory/domain/source-connectors");
+  const source = newAzureDevOpsSource("azure");
+  source.account = "33333333-3333-4333-8333-333333333333";
+  source.token = "fixture";
+  source.azure_devops = {organization:"contoso", repositories:[{project_id:"11111111-1111-4111-8111-111111111111",repository_id:"22222222-2222-4222-8222-222222222222"}],boards:[]};
+  expect(validateSourceConnectors([source])).toEqual([]);
+  expect(sourceSupportsTrigger(source, "pr_review")).toBe(true);
+  expect(sourceSupportsTrigger(source, "new_issue")).toBe(false);
+  expect(sourceSupportsTrigger(source, "release")).toBe(false);
+  const updated = {...source, azure_devops:{...source.azure_devops,organization:"other"}};
+  expect(sameSourceCredential(source, updated)).toBe(false);
+});
+
+it("rejects malformed or ambiguous Azure Boards scopes", async () => {
+  const {newAzureDevOpsSource, validateSourceConnectors} = await import("../src/context/factory/domain/source-connectors");
+  const source = newAzureDevOpsSource("azure");
+  source.account = "33333333-3333-4333-8333-333333333333";
+  source.token = "fixture";
+  const scope = {project_id:"11111111-1111-4111-8111-111111111111",repository_id:"22222222-2222-4222-8222-222222222222"};
+  const other = {...scope, repository_id:"44444444-4444-4444-8444-444444444444"};
+  source.azure_devops = {organization:"contoso", repositories:[scope],boards:[scope]};
+  for (const id of ["invalid", "00000000-0000-0000-0000-000000000000"]) {
+    expect(validateSourceConnectors([{...source,azure_devops:{...source.azure_devops,repositories:[{...scope,repository_id:id}]}}]).join(" ")).toContain("valid Azure project and repository IDs");
+  }
+  expect(validateSourceConnectors([{...source,azure_devops:{...source.azure_devops,boards:[other]}}]).join(" ")).toContain("one configured Boards repository");
+  expect(validateSourceConnectors([{...source,azure_devops:{...source.azure_devops,repositories:[scope,other],boards:[scope,other]}}]).join(" ")).toContain("one configured Boards repository");
+  expect(validateSourceConnectors([source])).toEqual([]);
+});

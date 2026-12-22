@@ -1,3 +1,4 @@
+import { sourceReady, sourceSupportsTrigger } from "../../domain/source-connectors";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -29,9 +30,10 @@ export function OverviewPage({
   onPage: (page: string) => void;
   onRun: (id: string) => void;
 }) {
-  const readySources = settings.source_connectors.filter((source) => source.has_token && source.owners.length > 0);
+  const readySources = settings.source_connectors.filter(sourceReady);
   const configured = readySources.length > 0;
-  const prefixes = new Set(readySources.map((source) => source.issue_title_prefix ?? DEFAULT_ISSUE_TITLE_PREFIX));
+  const issueSources = readySources.filter(source => sourceSupportsTrigger(source,"new_issue"));
+  const prefixes = new Set(issueSources.map((source) => source.issue_title_prefix ?? DEFAULT_ISSUE_TITLE_PREFIX));
   const issuePrefix = prefixes.size === 1 ? [...prefixes][0] : undefined;
   const { metrics } = snapshot;
   const active = snapshot.runs.filter((r) =>
@@ -108,7 +110,7 @@ export function OverviewPage({
           <div>
             <span className="eyebrow">START WITH THE ESSENTIALS</span>
             <h2>Set up your first production line</h2>
-            <p>Add a GitHub Issues connector in Sources and configure its owners and permissions.</p>
+            <p>Add a GitHub Issues or Azure DevOps connector in Sources and configure its access and scope.</p>
             <div className="setup-checklist">
               <span
                 className={
@@ -116,11 +118,11 @@ export function OverviewPage({
                 }
               >
                 <CheckCircle size={16} />
-                GitHub source connector
+                Source connector
               </span>
               <span className={configured ? "done" : ""}>
                 <CheckCircle size={16} />
-                Owners and permissions
+                Access and scope
               </span>
             </div>
           </div>
@@ -156,11 +158,11 @@ export function OverviewPage({
             <Empty
               icon={<Tray size={32} />}
               title="Ready for the first task"
-              description={issuePrefix
+              description={configured && !issueSources.length ? "Request a PR review from the configured Azure DevOps reviewer." : issueSources.some(source => source.type === "azure_devops") ? "Create a Work Item in a mapped project with the configured title prefix." : issuePrefix
                 ? `Open an issue whose title starts with ${issuePrefix} in a connected repository. Your workflow starts automatically.`
                 : configured
                   ? "Open an issue in a connected repository and start its title with the prefix configured for that source in Sources. Your workflow starts automatically."
-                  : "Set up a GitHub source to discover new issues."}
+                  : "Set up a source connector to discover work."}
             />
           )}
           <div className="panel-footer">
@@ -267,7 +269,7 @@ export function OverviewPage({
       <div className="overview-footer">
         <span>
           <Clock size={14} />
-          Last GitHub check: {date(snapshot.service.last_poll_at)}
+          Last source check: {date(snapshot.service.last_poll_at)}
         </span>
         <span>AI Factory · Build with intent.</span>
       </div>

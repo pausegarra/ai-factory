@@ -238,7 +238,7 @@ function CodexAccounts({ sources, bindings, disabled, onBindingChange, onAccount
               );
             })}
           </div>
-        ) : <p className="section-note">Add a GitHub Issues connector in Sources to assign Codex accounts.</p>}
+        ) : <p className="section-note">Add a source connector in Sources to assign Codex accounts.</p>}
         {Object.keys(bindings).filter(id => !sources.some(source => source.id === id)).map(id => <div key={id}>
           <span>Unavailable source: {id}</span>
           <button type="button" className="button button-secondary" disabled={locked} aria-label={`Remove binding for ${id}`} onClick={() => onBindingChange(id, "")}>Remove assignment</button>

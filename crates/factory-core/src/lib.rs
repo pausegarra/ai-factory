@@ -7,6 +7,7 @@ pub mod context {
             pub mod entities {
                 pub(crate) mod agent_account;
                 pub mod agent_usage;
+                pub mod azure_devops;
                 pub(crate) mod issue_work;
                 pub mod models;
                 pub mod notification_connector;
@@ -57,6 +58,9 @@ pub mod context {
             pub mod repositories {
                 pub(crate) mod admission;
                 pub(crate) mod agent_accounts;
+                pub(crate) mod azure_issue_publication;
+                pub mod azure_rate_limits;
+                pub(crate) mod azure_review_actions;
                 pub(crate) mod issue_node_comments;
                 pub(crate) mod issue_work;
                 pub(crate) mod pr_origins;
@@ -69,6 +73,7 @@ pub mod context {
                 pub mod native_credentials;
             }
             pub mod rest_clients {
+                pub mod azure_devops;
                 pub mod github;
                 pub mod google_chat;
                 pub mod notifications;
@@ -78,6 +83,8 @@ pub mod context {
                 pub mod agent_models;
                 pub mod agent_usage;
                 pub mod agents;
+                pub(crate) mod azure_git;
+                pub(crate) mod azure_pr_workspace;
                 pub(crate) mod codex_login;
                 pub(crate) mod pr_workspace;
                 pub mod workspaces;
@@ -107,4 +114,5 @@ pub use context::factory::application::interfaces::notification_transport::{
     DeliveryFailure, NotificationTransport,
 };
 
+pub use context::factory::domain::entities::azure_devops::*;
 pub use context::factory::domain::entities::source_connector::*;

@@ -6,7 +6,7 @@ import { SettingsPage } from "../../../../../src/context/factory/infrastructure/
 import { deferred, noticeSettings } from "../../../../fixtures/notices";
 
 afterEach(cleanup);
-const interval = () => screen.getByRole<HTMLInputElement>("spinbutton", {name: /GitHub poll interval/});
+const interval = () => screen.getByRole<HTMLInputElement>("spinbutton", {name: /Source poll interval/});
 const saveButton = () => screen.getByRole<HTMLButtonElement>("button", {name: "Save changes"});
 
 it("keeps source title prefixes out of General and preserves the latest source values on save", async () => {

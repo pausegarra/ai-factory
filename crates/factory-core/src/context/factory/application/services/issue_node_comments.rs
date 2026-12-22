@@ -265,6 +265,11 @@ impl IssueNodeCommentDispatcher {
                     break;
                 }
                 let Some(f) = factory.upgrade() else { break };
+                if let Ok(pending) = f.store.pending_issue_node_comment_keys() {
+                    let mut state = f.azure_comment_state.lock().await;
+                    let active = f.active.lock().unwrap().keys().cloned().collect();
+                    state.prune(&pending, &active);
+                }
                 let job = match f.store.due_issue_node_comment(&now()) {
                     Ok(job) => job,
                     Err(_) => {
@@ -274,8 +279,11 @@ impl IssueNodeCommentDispatcher {
                 };
                 if let Some(job) = job {
                     let result = tokio::select! { biased; _=task_stop.cancelled()=>Err(Failure::Stopped),result=deliver_job(&f,&job,&task_stop)=>result };
-                    record_delivery(&f, &job, result);
+                    let backoff = record_delivery(&f, &job, result);
                     drop(f);
+                    if backoff {
+                        tokio::select! {_=task_stop.cancelled()=>break,_=tokio::time::sleep(Duration::from_millis(300))=>{}}
+                    }
                 } else {
                     drop(f);
                     tokio::select! {_=task_stop.cancelled()=>break,_=tokio::time::sleep(Duration::from_millis(300))=>{}}
@@ -314,7 +322,7 @@ async fn deliver_job(
         }
     }
     let transport = f
-        .issue_node_comment_transport(&job.snapshot)
+        .issue_node_comment_transport(job)
         .await
         .map_err(|_| Failure::CredentialUnavailable)?;
     let request = request_for(&job.snapshot, None, |text| f.store.redact_cached(text));
@@ -351,7 +359,7 @@ fn record_delivery(
     f: &Factory,
     job: &IssueNodeCommentJob,
     result: Result<IssueNodeCommentReceipt, Failure>,
-) {
+) -> bool {
     let line = match result {
         Ok(receipt) => match f.store.confirm_issue_node_comment(&job.key, &receipt) {
             Ok(true) => Some(format!(
@@ -361,10 +369,22 @@ fn record_delivery(
             Ok(false) => None,
             Err(_) => {
                 eprintln!("issue_node_comment_dispatch_failed reason=store_unavailable");
-                None
+                return true;
             }
         },
         Err(Failure::Stopped | Failure::RunUnavailable) => None,
+        Err(Failure::Deferred(at)) => match f.store.defer_issue_node_comment(&job.key, at) {
+            Ok(true) => Some(format!(
+                "issue_node_comment_delivery_deferred revision={} reason=rate_limited resume_at={}",
+                job.snapshot.revision,
+                at.to_rfc3339()
+            )),
+            Ok(false) => None,
+            Err(_) => {
+                eprintln!("issue_node_comment_dispatch_failed reason=store_unavailable");
+                return true;
+            }
+        },
         Err(code) => match f
             .store
             .fail_issue_node_comment(&job.key, code.code(), &now())
@@ -378,13 +398,14 @@ fn record_delivery(
             Ok(false) => None,
             Err(_) => {
                 eprintln!("issue_node_comment_dispatch_failed reason=store_unavailable");
-                None
+                return true;
             }
         },
     };
     if let Some(line) = line {
         diagnostic(f, job, &line);
     }
+    false
 }
 fn diagnostic(f: &Factory, job: &IssueNodeCommentJob, line: &str) {
     use std::io::Write;
@@ -427,9 +448,17 @@ fn diagnostic(f: &Factory, job: &IssueNodeCommentJob, line: &str) {
 }
 impl Factory {
     pub(crate) async fn issue_node_comment_transport(
-        &self,
-        snapshot: &IssueNodeCommentSnapshot,
+        self: &Arc<Self>,
+        job: &IssueNodeCommentJob,
     ) -> crate::Result<Box<dyn IssueNodeCommentTransport>> {
+        let snapshot = &job.snapshot;
+        if snapshot.azure_devops.is_some() {
+            return Ok(Box::new(crate::context::factory::infrastructure::rest_clients::azure_devops::boards_comments::AzureCommentTransport {
+                factory: self.clone(),
+                snapshot: snapshot.clone(),
+                job_key: job.key.clone(),
+            }));
+        }
         let mut event = TriggerEvent::issue(
             &snapshot.repository,
             snapshot.number,
@@ -440,9 +469,9 @@ impl Factory {
         event.origin_token_profile_id = snapshot.origin_token_profile_id.clone();
         let settings = self.store.public_settings()?;
         let source = settings.source_for_event(&event)?;
-        Ok(Box::new(
-            self.github(&self.store.token_for_source(&source.id).await?)?,
-        ))
+        Ok(Box::new(self.github(
+            &self.store.token_for_github_source(&source.id).await?,
+        )?))
     }
 }
 #[cfg(test)]
@@ -451,6 +480,7 @@ mod tests {
     pub(super) fn sample(status: &str) -> IssueNodeCommentSnapshot {
         IssueNodeCommentSnapshot {
             origin_token_profile_id: Some("work".into()),
+            azure_devops: None,
             run_id: "run-a".into(),
             node_id: "builder".into(),
             node_name: "Builder".into(),

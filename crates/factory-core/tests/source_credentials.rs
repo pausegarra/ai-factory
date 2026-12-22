@@ -242,3 +242,73 @@ async fn pull_request_authors_save_normalizes_and_reopens_per_source() {
         .pull_request_authors
         .is_empty());
 }
+
+#[tokio::test]
+async fn azure_credential_binding_is_provider_and_organization_specific() {
+    let dir = tempfile::tempdir().unwrap();
+    let credentials = Arc::new(common::MemoryCredentials::default());
+    let store = Store::open_with_credentials(dir.path(), credentials).unwrap();
+    let mut settings: Settings = serde_json::from_value(serde_json::json!({
+        "source_connectors": [{
+            "id": "azure", "label": "Azure", "type": "azure_devops",
+            "account": "33333333-3333-4333-8333-333333333333",
+            "token": "fake-azure-pat",
+            "azure_devops": {
+                "organization": "contoso",
+                "repositories": [{
+                    "project_id": "11111111-1111-4111-8111-111111111111",
+                    "repository_id": "22222222-2222-4222-8222-222222222222"
+                }]
+            }
+        }]
+    }))
+    .unwrap();
+    store.save_settings(&settings).unwrap();
+    settings = store.public_settings().unwrap();
+    assert!(!serde_json::to_string(&settings)
+        .unwrap()
+        .contains("fake-azure-pat"));
+    assert!(store.token_for_github_source("azure").await.is_err());
+    let valid = serde_json::to_value(&settings).unwrap();
+    let mut invalid = settings.clone();
+    invalid.source_connectors[0]
+        .azure_devops
+        .as_mut()
+        .unwrap()
+        .repositories[0]
+        .repository_id = "00000000-0000-0000-0000-000000000000".into();
+    assert!(store.save_settings(&invalid).is_err());
+    let mut invalid = settings.clone();
+    let config = invalid.source_connectors[0].azure_devops.as_mut().unwrap();
+    let mut other = config.repositories[0].clone();
+    other.repository_id = "44444444-4444-4444-8444-444444444444".into();
+    config.boards.push(other.clone());
+    assert!(store.save_settings(&invalid).is_err());
+    let config = invalid.source_connectors[0].azure_devops.as_mut().unwrap();
+    config.repositories.push(other);
+    config.boards = config.repositories.clone();
+    assert!(store.save_settings(&invalid).is_err());
+    assert_eq!(
+        serde_json::to_value(store.public_settings().unwrap()).unwrap(),
+        valid
+    );
+
+    let mut changed_actor = settings.clone();
+    changed_actor.source_connectors[0].account = "44444444-4444-4444-8444-444444444444".into();
+    assert!(store.save_settings(&changed_actor).is_err());
+    let mut changed_provider = settings.clone();
+    changed_provider.source_connectors[0].kind = factory_core::SourceKind::GithubIssues;
+    changed_provider.source_connectors[0].account = "alice".into();
+    changed_provider.source_connectors[0].azure_devops = None;
+    assert!(store.save_settings(&changed_provider).is_err());
+    settings.source_connectors[0]
+        .azure_devops
+        .as_mut()
+        .unwrap()
+        .organization = "other".into();
+    assert!(store.save_settings(&settings).is_err());
+    assert_eq!(
+        store.token_for_source("azure").await.unwrap(),
+        "fake-azure-pat"
+    );
+}

@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 const PARAGRAPH_TARGET: usize = 320;
 
-pub(super) fn format_review(body: &str) -> Cow<'_, str> {
+pub(crate) fn format_review(body: &str) -> Cow<'_, str> {
     let prose = body.trim();
     // Restrict the fallback to prose on a single line. Existing Markdown
     // blocks and indentation already carry structure.
